@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+logs/
+*.log
+PAUSE
+.cloudflared/*.json
+.cloudflared/config.yml
+.tunnel/
+coverage/
+dist/
+build/
+.DS_Store
+Thumbs.db
