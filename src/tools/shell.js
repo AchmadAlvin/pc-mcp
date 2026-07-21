@@ -1,0 +1,134 @@
+import { spawn, execFile } from 'node:child_process';
+import fsp from 'node:fs/promises';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { resolveInside, toRelative, SecurityError } from '../safety.js';
+import { json, tool } from '../result.js';
+
+const MAX_OUTPUT_BYTES = 512 * 1024;
+
+// Guardrail, not a sandbox. These patterns block the most catastrophic commands.
+const DENY_PATTERNS = [
+  /\bformat(\.com)?\s+[a-z]:/i,
+  /\bdiskpart\b/i,
+  /\bbcdedit\b/i,
+  /\bvssadmin\s+delete\b/i,
+  /\bcipher\s+\/w\b/i,
+  /\b(shutdown|restart-computer|stop-computer)\b/i,
+  /\breg\s+delete\s+.*hklm/i,
+  /\bnet\s+user\s+.*\/delete/i,
+  /\b(del|erase)\s+\/[fsq].*[a-z]:\\?\s*$/i,
+  /\brmdir\s+\/s\s+\/q\s+[a-z]:\\?\s*$/i,
+  /\bremove-item\b.*(-recurse|\/r\b).*\b[a-z]:[\\/]\s*$/i,
+  /\btakeown\b.*\/r\b/i,
+  /\bicacls\b.*[a-z]:\\\s+\/reset\b/i,
+];
+
+function checkCommand(command) {
+  if (command.length > 8000) throw new SecurityError('Command is longer than 8000 characters.');
+  for (const pattern of DENY_PATTERNS) {
+    if (pattern.test(command)) {
+      throw new SecurityError(`Command blocked by the safety policy (matched ${pattern}).`);
+    }
+  }
+}
+
+function sanitizedEnv() {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/i.test(key)) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+function killTree(pid) {
+  return new Promise((resolve) => {
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+  });
+}
+
+export function registerShellTools(server) {
+  server.registerTool(
+    'shell_run',
+    {
+      title: 'Run shell command',
+      description:
+        'Run a PowerShell command on the Windows PC. Working directory defaults to the sandbox root. Runs with the same user privileges as the server, so it is NOT limited to the sandbox. Returns exit code, stdout and stderr. Default timeout 60s (max 300s). Catastrophic commands (format, diskpart, bcdedit, shutdown, registry mass-delete) are blocked.',
+      inputSchema: {
+        command: z.string().min(1).describe('PowerShell command to execute.'),
+        cwd: z.string().default('.').describe('Working folder relative to the sandbox root.'),
+        timeout_ms: z.number().int().min(1000).max(300_000).optional().describe('Timeout in milliseconds.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    tool('shell_run', async ({ command, cwd, timeout_ms }) => {
+      checkCommand(command);
+
+      const workdir = resolveInside(cwd);
+      const stat = await fsp.stat(workdir).catch(() => null);
+      if (!stat?.isDirectory()) throw new Error(`${toRelative(workdir)} is not a folder.`);
+
+      const timeout = Math.min(timeout_ms ?? config.shellTimeoutMs, 300_000);
+      const started = Date.now();
+
+      return new Promise((resolve, reject) => {
+        const child = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+          {
+            cwd: workdir,
+            env: sanitizedEnv(),
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
+
+        let stdout = '';
+        let stderr = '';
+        let truncated = false;
+        let timedOut = false;
+
+        const collect = (chunk, isErr) => {
+          const text = chunk.toString('utf8');
+          if (isErr) {
+            if (stderr.length < MAX_OUTPUT_BYTES) stderr += text;
+            else truncated = true;
+          } else {
+            if (stdout.length < MAX_OUTPUT_BYTES) stdout += text;
+            else truncated = true;
+          }
+        };
+
+        child.stdout.on('data', (chunk) => collect(chunk, false));
+        child.stderr.on('data', (chunk) => collect(chunk, true));
+
+        const timer = setTimeout(async () => {
+          timedOut = true;
+          await killTree(child.pid);
+        }, timeout);
+
+        child.on('error', (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          resolve(
+            json({
+              command,
+              cwd: toRelative(workdir),
+              exit_code: code,
+              timed_out: timedOut,
+              duration_ms: Date.now() - started,
+              stdout_truncated: truncated,
+              stdout,
+              stderr,
+            }),
+          );
+        });
+      });
+    }),
+  );
+}
