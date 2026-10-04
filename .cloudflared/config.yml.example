@@ -1,0 +1,16 @@
+# Copy this file to .cloudflared/config.yml after creating a named tunnel.
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create pc-mcp
+#   cloudflared tunnel route dns pc-mcp mcp.example.com
+#
+# The tunnel UUID and credentials path are printed by `cloudflared tunnel create`.
+# Or run: powershell -File scripts/setup-tunnel.ps1 -Hostname mcp.example.com
+
+tunnel: YOUR-TUNNEL-UUID
+credentials-file: C:\Users\YourName\.cloudflared\YOUR-TUNNEL-UUID.json
+
+ingress:
+  - hostname: mcp.example.com
+    service: http://127.0.0.1:8787
+  - service: http_status:404
