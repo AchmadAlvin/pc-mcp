@@ -1,0 +1,42 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export const projectRoot = path.resolve(__dirname, '..');
+
+dotenv.config({ path: path.join(projectRoot, '.env') });
+
+function numberFromEnv(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+export const config = {
+  host: process.env.HOST || '127.0.0.1',
+  port: numberFromEnv('PORT', 8787),
+  token: process.env.MCP_TOKEN || '',
+  root: path.resolve(process.env.MCP_ROOT || path.join(projectRoot, 'workspace')),
+  maxOutputChars: numberFromEnv('MAX_OUTPUT_CHARS', 24000),
+  maxReadBytes: numberFromEnv('MAX_READ_BYTES', 2 * 1024 * 1024),
+  maxListEntries: numberFromEnv('MAX_LIST_ENTRIES', 500),
+  allowSecrets: process.env.MCP_ALLOW_SECRETS === '1',
+  jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
+  logDir: path.join(projectRoot, 'logs'),
+};
+
+if (config.token.length < 32) {
+  console.error('[pc-mcp] MCP_TOKEN is missing or too short (need at least 32 chars).');
+  process.exit(1);
+}
+
+if (!fs.existsSync(config.root)) {
+  fs.mkdirSync(config.root, { recursive: true });
+}
+
+// Real path of the sandbox root, used to defeat junctions/symlinks that point elsewhere.
+export const realRoot = fs.realpathSync.native(config.root);
+
+export const mode = 'read-only';
