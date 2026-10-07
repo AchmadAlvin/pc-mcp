@@ -180,11 +180,7 @@ export function registerFsTools(server) {
       const stat = await fsp.stat(target);
 
       if (!stat.isFile()) throw new Error(`${toRelative(target)} is not a file.`);
-      if (stat.size > config.maxReadBytes) {
-        throw new Error(
-          `File is ${formatBytes(stat.size)}, larger than the ${formatBytes(config.maxReadBytes)} read limit.`,
-        );
-      }
+      if (stat.size > 10 * 1024 * 1024) throw new Error('File is too large to read.');
 
       const buffer = await fsp.readFile(target);
       let text;
@@ -215,6 +211,183 @@ export function registerFsTools(server) {
         `# ${toRelative(target)} | lines ${start + 1}-${last} of ${lines.length} | ${formatBytes(stat.size)}\n` +
           `# modified ${stat.mtime.toISOString()}\n\n${numbered}`,
       );
+    }),
+  );
+
+  server.registerTool(
+    'fs_search',
+    {
+      title: 'Search file contents',
+      description:
+        'Search text inside files in the sandbox using ripgrep. Returns file, line number, and matching line. Skips node_modules, .git, dist, and build by default. Read-only.',
+      inputSchema: {
+        pattern: z.string().min(1).describe('Regular expression to search for (or literal text when literal=true).'),
+        path: z.string().default('.').describe('Folder or file to search, relative to the sandbox root.'),
+        literal: z.boolean().default(false).describe('Treat the pattern as literal text instead of a regex.'),
+        max_results: z.number().int().min(1).max(200).default(50).describe('Maximum matches to return.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('fs_search', async ({ pattern, path: inputPath, literal, max_results }) => {
+      const target = resolveInside(inputPath);
+      const stat = await fsp.stat(target);
+      const isFile = stat.isFile();
+      const cwd = isFile ? path.dirname(target) : target;
+      const searchPath = isFile ? path.basename(target) : '.';
+
+      const args = [
+        '--json',
+        '--color',
+        'never',
+        '--max-filesize',
+        '2M',
+        '--max-columns',
+        '500',
+        '--glob',
+        '!**/node_modules/**',
+        '--glob',
+        '!**/.git/**',
+        '--glob',
+        '!**/dist/**',
+        '--glob',
+        '!**/build/**',
+      ];
+      if (literal) args.push('--fixed-strings');
+      args.push('--', pattern, searchPath);
+
+      let stdout = '';
+      let exitCode = 0;
+
+      try {
+        const result = await execFileAsync(process.env.RG_PATH || 'rg', args, {
+          cwd,
+          timeout: 30_000,
+          windowsHide: true,
+          maxBuffer: 8 * 1024 * 1024,
+        });
+        stdout = result.stdout;
+      } catch (error) {
+        if (error.code === 1) {
+          exitCode = 1; // no matches
+        } else if (error.killed || error.signal) {
+          throw new Error('ripgrep timed out after 30s. Search a narrower folder.');
+        } else {
+          throw new Error(
+            `ripgrep failed: ${(error.stderr || error.message || '').toString().trim().slice(0, 2000)}`,
+          );
+        }
+      }
+
+      const matches = [];
+      for (const line of stdout.split(/\r?\n/)) {
+        if (!line) continue;
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (event.type !== 'match') continue;
+
+        const file = path.resolve(cwd, event.data.path.text);
+        matches.push({
+          file: toRelative(file),
+          line: event.data.line_number,
+          text: event.data.lines.text.replace(/\r?\n$/, ''),
+        });
+        if (matches.length >= max_results) break;
+      }
+
+      return json({
+        pattern,
+        path: toRelative(target),
+        count: matches.length,
+        truncated: matches.length >= max_results,
+        no_matches: exitCode === 1,
+        matches,
+      });
+    }),
+  );
+
+  server.registerTool(
+    'fs_recent',
+    {
+      title: 'Recently modified files',
+      description:
+        'List files inside the sandbox modified within the last N days, newest first. Skips node_modules, .git, dist, and build. Read-only.',
+      inputSchema: {
+        path: z.string().default('.').describe('Folder to scan, relative to the sandbox root.'),
+        days: z.number().int().min(1).max(365).default(7).describe('How many days back to look.'),
+        max_results: z.number().int().min(1).max(200).default(50).describe('Maximum files to return.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('fs_recent', async ({ path: inputPath, days, max_results }) => {
+      const startDir = resolveInside(inputPath);
+      const stat = await fsp.stat(startDir);
+      if (!stat.isDirectory()) throw new Error('fs_recent needs a folder path.');
+
+      const cutoff = Date.now() - days * 86_400_000;
+      const state = { visited: 0, truncated: false };
+      const found = [];
+
+      async function walk(dir, depth) {
+        if (state.visited > 4000 || depth > 6) {
+          state.truncated = true;
+          return;
+        }
+
+        let entries;
+        try {
+          entries = await fsp.readdir(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+
+        for (const entry of entries) {
+          state.visited += 1;
+          if (state.visited > 4000) {
+            state.truncated = true;
+            return;
+          }
+          if (entry.name.startsWith('.') || isIgnoredName(entry.name)) continue;
+
+          const full = path.join(dir, entry.name);
+          if (isSecretPath(full)) continue;
+
+          if (entry.isDirectory()) {
+            await walk(full, depth + 1);
+            continue;
+          }
+          if (!entry.isFile()) continue;
+
+          let fileStat;
+          try {
+            fileStat = await fsp.stat(full);
+          } catch {
+            continue;
+          }
+          if (fileStat.mtimeMs >= cutoff) {
+            found.push({
+              path: toRelative(full),
+              size: fileStat.size,
+              sizeHuman: formatBytes(fileStat.size),
+              modified: fileStat.mtime.toISOString(),
+            });
+          }
+        }
+      }
+
+      await walk(startDir, 1);
+      found.sort((a, b) => b.modified.localeCompare(a.modified));
+
+      return json({
+        path: toRelative(startDir),
+        days,
+        count: Math.min(found.length, max_results),
+        truncated: state.truncated || found.length > max_results,
+        files: found.slice(0, max_results),
+      });
     }),
   );
 }
