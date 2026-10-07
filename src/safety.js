@@ -2,6 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, realRoot } from './config.js';
 
+const SECRET_PATTERNS = [
+  /^\.ssh$/i,
+  /^\.aws$/i,
+  /^\.azure$/i,
+  /^\.kube$/i,
+  /^\.gnupg$/i,
+  /^\.git-credentials$/i,
+  /^\.npmrc$/i,
+  /^\.netrc$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
+  /\.(pem|key|pfx|p12|kdbx)$/i,
+  /^credentials(\.json)?$/i,
+  /^wallet\.dat$/i,
+  /^Cookies$/i,
+  /^Login Data$/i,
+  /^Local State$/i,
+  /^NTUSER\.DAT$/i,
+  /^\.env(\..*)?$/i,
+];
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -42,6 +61,12 @@ export function isIgnoredName(name) {
   return IGNORED_DIRS.has(name);
 }
 
+export function isSecretPath(target) {
+  if (config.allowSecrets) return false;
+  const relative = path.relative(realRoot, target);
+  const segments = relative.split(path.sep).filter(Boolean);
+  return segments.some((segment) => SECRET_PATTERNS.some((pattern) => pattern.test(segment)));
+}
 
 export function resolveInside(input) {
   const raw = String(input ?? '.').trim() || '.';
@@ -63,6 +88,9 @@ export function resolveInside(input) {
   const real = fs.realpathSync.native(target);
   assertInside(path.relative(realRoot, real));
 
+  if (isSecretPath(real)) {
+    throw new SecurityError('Access blocked by the secret-file policy.');
+  }
 
   return real;
 }
