@@ -1,0 +1,66 @@
+import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { config, mode, projectRoot } from './config.js';
+import { registerSysTools } from './tools/sys.js';
+import { registerFsTools } from './tools/fs.js';
+import { ok, tool } from './result.js';
+
+
+function buildInstructions() {
+  const parts = [
+    `Sandbox root: ${config.root}. All fs_* paths are relative to it. Absolute paths, "..", UNC paths and symlinks that escape it are rejected. Start with fs_list(".") to see what is available.`,
+    'Evidence rules (mandatory):',
+    '1. Never claim an action succeeded unless the tool result says so. Quote the returned path, exit_code or sha256.',
+    '2. If a tool fails, times out or is truncated, say exactly that and include the error. Never invent missing output.',
+    '3. Never claim you can see images, screenshots, photos, diagrams or PDF layout. This connector receives text only.',
+    '4. When asked whether you can do something, call capabilities first and answer only from its list. If a tool or capability is absent, say you cannot do it.',
+    '5. Read before you write: use fs_read or code_search, then fs_edit. Never guess file contents or command output.',
+    '6. fs_edit fails on ambiguous matches by design. Add surrounding context instead of forcing replace_all.',
+    '7. After fs_edit or fs_write, report verified, the returned sha256 (or sha256_after) and backup_id when present.',
+    '8. If a result is truncated, say it is truncated. Page through large files instead of inferring the rest.',
+    '9. The sandbox root contains many projects. Search a specific project folder; searching "." can be slow or time out.',
+    `Output is capped at ${config.maxOutputChars} characters per tool result. Page long documents with -From/-To or fs_read offset/limit.`,
+  ];
+
+
+
+
+  return parts.join('\n');
+}
+
+export function createMcpServer() {
+  const server = new McpServer(
+    { name: 'pc-mcp', version: '0.1.0' },
+    {
+      capabilities: { tools: {} },
+      instructions: buildInstructions(),
+    },
+  );
+
+  registerSysTools(server);
+  registerFsTools(server);
+
+  server.registerTool(
+    'ping',
+    {
+      title: 'Ping',
+      description: 'Health check. Returns pong plus the sandbox root and the current capability mode.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    tool('ping', async () =>
+      ok(
+        JSON.stringify({
+          pong: true,
+          time: new Date().toISOString(),
+          mode,
+          sandbox: config.root,
+          write: config.writeEnabled,
+          shell: config.shellEnabled,
+        }),
+      ),
+    ),
+  );
+
+  return server;
+}
