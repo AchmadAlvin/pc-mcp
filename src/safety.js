@@ -36,7 +36,6 @@ const IGNORED_DIRS = new Set([
   'dist',
   'build',
   'coverage',
-  'logs',
   '$RECYCLE.BIN',
   'System Volume Information',
 ]);
@@ -55,7 +54,30 @@ function assertInside(relative) {
   }
 }
 
+function firstExistingAncestor(target) {
+  let current = target;
+  for (;;) {
+    try {
+      fs.lstatSync(current);
+      return current;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return current;
+      current = parent;
+    }
+  }
+}
 
+function realpathLoose(target) {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    const existing = firstExistingAncestor(target);
+    const real = fs.realpathSync.native(existing);
+    const rest = path.relative(existing, target);
+    return rest ? path.join(real, rest) : real;
+  }
+}
 
 export function isIgnoredName(name) {
   return IGNORED_DIRS.has(name);
@@ -85,7 +107,7 @@ export function resolveInside(input) {
 
   assertInside(path.relative(realRoot, target));
 
-  const real = fs.realpathSync.native(target);
+  const real = realpathLoose(target);
   assertInside(path.relative(realRoot, real));
 
   if (isSecretPath(real)) {
