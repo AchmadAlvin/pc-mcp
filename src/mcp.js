@@ -41,6 +41,59 @@ export function createMcpServer() {
   registerFsTools(server);
 
   server.registerTool(
+    'capabilities',
+    {
+      title: 'Capability manifest',
+      description:
+        'Return the exact tools, limits and unsupported features of this server. Use this to answer "can you do X" instead of guessing.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    tool('capabilities', async () => {
+      const tools = [
+        'ping',
+        'capabilities',
+        'sys_info',
+        'disk_usage',
+        'fs_list',
+        'fs_stat',
+        'fs_read',
+        'fs_search',
+        'fs_recent',
+      ];
+
+
+      return ok(
+        JSON.stringify(
+          {
+            mode,
+            sandbox_root: config.root,
+            shell_confined_to_sandbox: false,
+            tools,
+            limits: {
+              max_output_chars: config.maxOutputChars,
+              max_read_bytes: config.maxReadBytes,
+              max_write_bytes: config.maxWriteBytes,
+              max_list_entries: config.maxListEntries,
+              shell_timeout_ms: config.shellTimeoutMs,
+              rate_limit_per_minute: config.rateLimitPerMinute,
+            },
+            not_supported: [
+              'Receiving image, screenshot or PDF bytes as MCP content; the Gemini connector forwards text blocks only.',
+              'Reading files blocked by the secret policy: .env, *.key, *.pem, .ssh, credentials, cookies.',
+              'Accessing paths outside the sandbox root with fs_* tools. shell_run is not confined.',
+              'git push or any network git operation.',
+              'Clicking the Windows desktop or native apps.',
+            ],
+          },
+          null,
+          2,
+        ),
+      );
+    }),
+  );
+
+  server.registerTool(
     'ping',
     {
       title: 'Ping',
