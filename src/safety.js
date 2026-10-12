@@ -1,6 +1,10 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { config, realRoot } from './config.js';
+
+export const requestContext = new AsyncLocalStorage();
 
 const SECRET_PATTERNS = [
   /^\.ssh$/i,
@@ -36,6 +40,7 @@ const IGNORED_DIRS = new Set([
   'dist',
   'build',
   'coverage',
+  'logs',
   '$RECYCLE.BIN',
   'System Volume Information',
 ]);
@@ -121,5 +126,44 @@ export function toRelative(target) {
   return path.relative(realRoot, target).split(path.sep).join('/') || '.';
 }
 
+export async function audit(entry) {
+  const line = JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n';
+  await fsp.mkdir(config.logDir, { recursive: true });
+  await fsp.appendFile(path.join(config.logDir, 'audit.jsonl'), line, 'utf8');
+}
 
+export function auditSafe(entry) {
+  audit(entry).catch(() => {});
+}
 
+export function summarizeArgs(args) {
+  try {
+    const text = JSON.stringify(args ?? {});
+    return text.length > 400 ? `${text.slice(0, 400)}…` : text;
+  } catch {
+    return '[unserializable]';
+  }
+}
+
+const buckets = new Map();
+
+export function rateLimit(ip, limit = config.rateLimitPerMinute) {
+  const key = ip || 'unknown';
+  const now = Date.now();
+  let bucket = buckets.get(key);
+
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + 60_000 };
+    buckets.set(key, bucket);
+  }
+
+  bucket.count += 1;
+
+  if (buckets.size > 5000) {
+    for (const [candidate, value] of buckets) {
+      if (value.resetAt <= now) buckets.delete(candidate);
+    }
+  }
+
+  return bucket.count <= limit;
+}

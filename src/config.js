@@ -22,6 +22,7 @@ export const config = {
   maxOutputChars: numberFromEnv('MAX_OUTPUT_CHARS', 24000),
   maxReadBytes: numberFromEnv('MAX_READ_BYTES', 2 * 1024 * 1024),
   maxListEntries: numberFromEnv('MAX_LIST_ENTRIES', 500),
+  rateLimitPerMinute: numberFromEnv('RATE_LIMIT_PER_MINUTE', 120),
   allowSecrets: process.env.MCP_ALLOW_SECRETS === '1',
   jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
   logDir: path.join(projectRoot, 'logs'),
