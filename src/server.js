@@ -32,7 +32,7 @@ function rotateLogs() {
 }
 
 function logHttp(req, res, startedAtMs) {
-  const safePath = req.path;
+  const safePath = req.path.replace(/\/t\/[^/]+/, '/t/:token');
   const line =
     JSON.stringify({
       ts: new Date().toISOString(),
