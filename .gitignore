@@ -4,5 +4,9 @@ node_modules/
 !.env.example
 logs/
 *.log
+PAUSE
+.cloudflared/*.json
+.cloudflared/config.yml
+.tunnel/
 .DS_Store
 Thumbs.db
