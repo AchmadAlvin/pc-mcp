@@ -90,7 +90,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '10mb', type: ['application/json', 'application/*+json'] }));
+app.use(express.json({ limit: '1mb', type: ['application/json', 'application/*+json'] }));
 
 app.use((error, req, res, next) => {
   if (error?.type === 'entity.parse.failed' || error?.type === 'entity.too.large') {
