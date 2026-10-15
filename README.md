@@ -72,6 +72,21 @@ http://127.0.0.1:8787/t/<MCP_TOKEN>/mcp.
 
 ---
 
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MCP_TOKEN` | none | Required. At least 32 characters. |
+| `HOST` | 127.0.0.1 | Local bind address. |
+| `PORT` | 8787 | Local HTTP port. |
+| `MCP_ROOT` | ./workspace | Folder that fs_* tools may touch. |
+| `MCP_ENABLE_WRITE` | 0 | Enable write/edit/delete tools. |
+| `MCP_ENABLE_SHELL` | 0 | Enable shell_run. Not sandboxed. |
+| `RATE_LIMIT_PER_MINUTE` | 120 | Per-IP request limit. |
+
+
+---
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
