@@ -66,6 +66,7 @@ http://127.0.0.1:8787/t/<MCP_TOKEN>/mcp.
 - **Shell is not sandboxed:** shell_run runs with your user rights. The blocklist is not a
   security boundary.
 - **Auth:** 32-byte token via /t/:token/mcp, Authorization: Bearer or x-mcp-token.
+  Rotate it with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
 - **Audit:** every tool call is written to logs/audit.jsonl.
 - **Pause switch:** create a PAUSE file in the repo root to reject all requests with 503.
 
