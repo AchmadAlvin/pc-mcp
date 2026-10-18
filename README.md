@@ -3,6 +3,7 @@
 A Model Context Protocol server for Windows, served over HTTP.
 
 PC MCP lets an MCP client list and read files inside a sandbox folder on your PC.
+The default folder is `./workspace` and can be changed with `MCP_ROOT`.
 
 
 ---
