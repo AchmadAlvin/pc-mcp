@@ -1,0 +1,219 @@
+import crypto from 'node:crypto';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { config, realRoot } from '../config.js';
+import { resolveInside, toRelative, SecurityError } from '../safety.js';
+import { json, tool, formatBytes } from '../result.js';
+
+function assertNotRoot(target) {
+  if (path.resolve(target) === path.resolve(realRoot)) {
+    throw new SecurityError('Refusing to modify the sandbox root itself.');
+  }
+}
+
+function checkSize(content) {
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > config.maxWriteBytes) {
+    throw new Error(
+      `Content is ${formatBytes(bytes)}, larger than the ${formatBytes(config.maxWriteBytes)} write limit.`,
+    );
+  }
+  return bytes;
+}
+
+async function ensureParent(target, createDirs) {
+  const parent = path.dirname(target);
+  if (createDirs) {
+    await fsp.mkdir(parent, { recursive: true });
+    return;
+  }
+  const stat = await fsp.stat(parent).catch(() => null);
+  if (!stat?.isDirectory()) throw new Error(`Parent folder ${toRelative(parent)} does not exist.`);
+}
+
+async function exists(target) {
+  return fsp.lstat(target).then(() => true, () => false);
+}
+
+const BACKUP_ROOT = path.join(config.logDir, 'backups');
+
+function sha256(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function countOccurrences(haystack, needle) {
+  let count = 0;
+  let index = 0;
+  for (;;) {
+    const at = haystack.indexOf(needle, index);
+    if (at === -1) return count;
+    count += 1;
+    index = at + needle.length;
+  }
+}
+
+function occurrenceLines(text, needle, max = 5) {
+  const lines = [];
+  let index = 0;
+  while (lines.length < max) {
+    const at = text.indexOf(needle, index);
+    if (at === -1) break;
+    lines.push(text.slice(0, at).split('\n').length);
+    index = at + needle.length;
+  }
+  return lines;
+}
+
+function miniDiff(before, after, context = 3) {
+  const a = before.split(/\r?\n/);
+  const b = after.split(/\r?\n/);
+
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) {
+    endA -= 1;
+    endB -= 1;
+  }
+
+  const from = Math.max(0, start - context);
+  const toA = Math.min(a.length, endA + 1 + context);
+  const toB = Math.min(b.length, endB + 1 + context);
+
+  const out = [`@@ lines ${from + 1}-${toA} -> ${from + 1}-${toB} @@`];
+  for (let i = from; i < start; i += 1) out.push(`  ${a[i]}`);
+  for (let i = start; i <= endA; i += 1) out.push(`- ${a[i]}`);
+  for (let i = start; i <= endB; i += 1) out.push(`+ ${b[i]}`);
+  for (let i = endA + 1; i < toA; i += 1) out.push(`  ${a[i]}`);
+
+  if (out.length > 60) return `${out.slice(0, 60).join('\n')}\n[ diff truncated ]`;
+  return out.join('\n');
+}
+
+async function backupFile(target, buffer) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const id = `${stamp}-${crypto.randomBytes(4).toString('hex')}`;
+  const dir = path.join(BACKUP_ROOT, id);
+  await fsp.mkdir(dir, { recursive: true });
+
+  const meta = {
+    id,
+    path: toRelative(target),
+    created: new Date().toISOString(),
+    bytes: buffer.length,
+    sha256: sha256(buffer),
+  };
+
+  await fsp.writeFile(path.join(dir, 'content.bin'), buffer);
+  await fsp.writeFile(path.join(dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+  return id;
+}
+
+async function readBackup(backupId) {
+  const dir = path.join(BACKUP_ROOT, String(backupId));
+  const meta = JSON.parse(await fsp.readFile(path.join(dir, 'meta.json'), 'utf8'));
+  const content = await fsp.readFile(path.join(dir, 'content.bin'));
+  return { meta, content };
+}
+
+async function latestBackupFor(relativePath) {
+  const entries = await fsp.readdir(BACKUP_ROOT, { withFileTypes: true }).catch(() => []);
+  const metas = [];
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const meta = JSON.parse(
+        await fsp.readFile(path.join(BACKUP_ROOT, entry.name, 'meta.json'), 'utf8'),
+      );
+      if (meta.path === relativePath) metas.push(meta);
+    } catch {
+      // Ignore incomplete or foreign folders in the backup directory.
+    }
+  }
+
+  metas.sort((left, right) => String(right.created).localeCompare(String(left.created)));
+  return metas[0] ?? null;
+}
+
+export function registerWriteTools(server) {
+  server.registerTool(
+    'fs_write',
+    {
+      title: 'Write text file',
+      description:
+        'Create or overwrite a UTF-8 text file inside the sandbox. Creates parent folders by default. Use overwrite=false to avoid clobbering an existing file. Limited to 1.5 MB per write.',
+      inputSchema: {
+        path: z.string().min(1).describe('File path relative to the sandbox root.'),
+        content: z.string().describe('Full UTF-8 text content to write.'),
+        create_dirs: z.boolean().default(true).describe('Create missing parent folders.'),
+        overwrite: z.boolean().default(true).describe('Allow replacing an existing file.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    tool('fs_write', async ({ path: inputPath, content, create_dirs, overwrite }) => {
+      const bytes = checkSize(content);
+      const target = resolveInside(inputPath);
+      assertNotRoot(target);
+
+      const already = await exists(target);
+      if (already) {
+        const stat = await fsp.lstat(target);
+        if (stat.isDirectory()) throw new Error(`${toRelative(target)} is a folder, not a file.`);
+        if (!overwrite) throw new Error(`${toRelative(target)} already exists; pass overwrite=true to replace it.`);
+      }
+
+      await ensureParent(target, create_dirs);
+      await fsp.writeFile(target, content, 'utf8');
+
+      const written = await fsp.readFile(target);
+
+      return json({
+        path: toRelative(target),
+        bytes,
+        sizeHuman: formatBytes(bytes),
+        action: already ? 'overwritten' : 'created',
+        verified: written.equals(Buffer.from(content, 'utf8')),
+        sha256: sha256(written),
+      });
+    }),
+  );
+
+  server.registerTool(
+    'fs_append',
+    {
+      title: 'Append to text file',
+      description: 'Append UTF-8 text to a file inside the sandbox, creating the file and parent folders if needed.',
+      inputSchema: {
+        path: z.string().min(1).describe('File path relative to the sandbox root.'),
+        content: z.string().describe('UTF-8 text to append.'),
+        create_dirs: z.boolean().default(true).describe('Create missing parent folders.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    tool('fs_append', async ({ path: inputPath, content, create_dirs }) => {
+      const bytes = checkSize(content);
+      const target = resolveInside(inputPath);
+      assertNotRoot(target);
+
+      const stat = await fsp.lstat(target).catch(() => null);
+      if (stat?.isDirectory()) throw new Error(`${toRelative(target)} is a folder, not a file.`);
+
+      await ensureParent(target, create_dirs);
+      await fsp.appendFile(target, content, 'utf8');
+
+      const statAfter = await fsp.stat(target);
+
+      return json({
+        path: toRelative(target),
+        appended_bytes: bytes,
+        appendedHuman: formatBytes(bytes),
+        size_after: statAfter.size,
+        sizeAfterHuman: formatBytes(statAfter.size),
+      });
+    }),
+  );
+}

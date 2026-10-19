@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { config, mode, projectRoot } from './config.js';
 import { registerSysTools } from './tools/sys.js';
 import { registerFsTools } from './tools/fs.js';
+import { registerWriteTools } from './tools/write.js';
 import { ok, tool } from './result.js';
 
 
@@ -22,6 +23,13 @@ function buildInstructions() {
     `Output is capped at ${config.maxOutputChars} characters per tool result. Page long documents with -From/-To or fs_read offset/limit.`,
   ];
 
+  if (config.writeEnabled) {
+    parts.push(
+      'Write tools can create, edit, move, copy and delete items inside the sandbox. Delete needs confirm=true. fs_edit keeps a backup and can be undone with fs_restore.',
+    );
+  } else {
+    parts.push('This server is read-only: it cannot write, delete or move files.');
+  }
 
 
 
@@ -39,6 +47,7 @@ export function createMcpServer() {
 
   registerSysTools(server);
   registerFsTools(server);
+  if (config.writeEnabled) registerWriteTools(server);
 
   server.registerTool(
     'capabilities',
@@ -62,6 +71,18 @@ export function createMcpServer() {
         'fs_recent',
       ];
 
+      if (config.writeEnabled) {
+        tools.push(
+          'fs_write',
+          'fs_append',
+          'fs_mkdir',
+          'fs_move',
+          'fs_copy',
+          'fs_delete',
+          'fs_edit',
+          'fs_restore',
+        );
+      }
 
       return ok(
         JSON.stringify(

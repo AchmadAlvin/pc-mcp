@@ -26,6 +26,8 @@ export const config = {
   allowSecrets: process.env.MCP_ALLOW_SECRETS === '1',
   jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
   logDir: path.join(projectRoot, 'logs'),
+  writeEnabled: process.env.MCP_ENABLE_WRITE === '1',
+  maxWriteBytes: numberFromEnv('MAX_WRITE_BYTES', 1_500_000),
 };
 
 if (config.token.length < 32) {
@@ -40,4 +42,4 @@ if (!fs.existsSync(config.root)) {
 // Real path of the sandbox root, used to defeat junctions/symlinks that point elsewhere.
 export const realRoot = fs.realpathSync.native(config.root);
 
-export const mode = 'read-only';
+export const mode = config.writeEnabled ? 'read-write' : 'read-only';
