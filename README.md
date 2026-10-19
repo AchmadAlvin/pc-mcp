@@ -3,7 +3,6 @@
 A Model Context Protocol server for Windows, served over HTTP.
 
 PC MCP lets an MCP client list and read files inside a sandbox folder on your PC.
-The default folder is `./workspace` and can be changed with `MCP_ROOT`.
 
 
 ---
@@ -13,8 +12,11 @@ The default folder is `./workspace` and can be changed with `MCP_ROOT`.
 | Area | Tools |
 | --- | --- |
 | Read files | list, stat, read, search, recent files, SHA-256 |
-| System | hostname, OS, CPU, RAM, uptime, disk usage |
-| Safety | sandbox paths, secret-file deny list |
+| Write files | write, append, mkdir, move, copy, delete, precise edit, restore backup |
+| Code search | ripgrep search with globs, context, case and literal modes |
+| Shell | PowerShell with timeout and a catastrophic-command blocklist |
+| Git | status, diff, log, stage + commit (never push) |
+| Safety | sandbox paths, secret-file deny list, audit log, rate limit, pause switch |
 
 
 ---
@@ -31,13 +33,25 @@ The default folder is `./workspace` and can be changed with `MCP_ROOT`.
 ## Quick start
 
 ```powershell
+git clone https://github.com/YOUR-NAME/pc-mcp.git
+cd pc-mcp
 npm install
-copy .env.example .env
-npm start
+
+# Create .env, generate a token, choose the sandbox folder.
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 `
+  -Root "C:\Users\YourName\Documents\Projects" `
+  -EnableWrite -EnableShell
+
+# Start the server + a temporary Cloudflare quick tunnel.
+.\PC MCP.bat
 ```
 
-The server listens on http://127.0.0.1:8787. The connector URL is
-http://127.0.0.1:8787/t/<MCP_TOKEN>/mcp.
+The launcher prints a URL like:
+
+```
+https://random-words.trycloudflare.com
+Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
+```
 
 
 ---
@@ -58,6 +72,24 @@ http://127.0.0.1:8787/t/<MCP_TOKEN>/mcp.
 
 ---
 
+### Write and shell
+
+| Tool | Purpose |
+| --- | --- |
+| `fs_write` | Create or overwrite a text file. |
+| `fs_append` | Append text. |
+| `fs_mkdir` | Create a folder. |
+| `fs_move` | Move or rename. |
+| `fs_copy` | Copy a file or folder. |
+| `fs_delete` | Permanent delete; needs confirm=true. |
+| `fs_edit` | Replace an exact unique string, with backup and SHA-256 verification. |
+| `fs_restore` | Restore a file from an fs_edit backup. |
+| `git_commit` | Stage and commit; never pushes. |
+| `shell_run` | Run PowerShell with a timeout and blocklist. |
+
+
+---
+
 ## Security model
 
 - **Path sandbox:** fs_* tools are resolved inside MCP_ROOT; absolute paths, .., UNC paths
@@ -67,7 +99,6 @@ http://127.0.0.1:8787/t/<MCP_TOKEN>/mcp.
 - **Shell is not sandboxed:** shell_run runs with your user rights. The blocklist is not a
   security boundary.
 - **Auth:** 32-byte token via /t/:token/mcp, Authorization: Bearer or x-mcp-token.
-  Rotate it with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
 - **Audit:** every tool call is written to logs/audit.jsonl.
 - **Pause switch:** create a PAUSE file in the repo root to reject all requests with 503.
 
@@ -85,19 +116,6 @@ http://127.0.0.1:8787/t/<MCP_TOKEN>/mcp.
 | `MCP_ENABLE_WRITE` | 0 | Enable write/edit/delete tools. |
 | `MCP_ENABLE_SHELL` | 0 | Enable shell_run. Not sandboxed. |
 | `RATE_LIMIT_PER_MINUTE` | 120 | Per-IP request limit. |
-
-
----
-
-## Troubleshooting
-
-| Symptom | Check |
-| --- | --- |
-| 404 from the tunnel | Token in the URL is wrong or rotated. |
-| 503 | A PAUSE file exists, or the server is stopped. |
-| shell_run timed out | Increase timeout_ms or MCP_SHELL_TIMEOUT_MS. |
-| fs_edit says matches N times | Add surrounding context. |
-| PDF text is empty | Likely a scanned PDF; render pages and run OCR. |
 
 
 ---
