@@ -216,4 +216,100 @@ export function registerWriteTools(server) {
       });
     }),
   );
+
+  server.registerTool(
+    'fs_mkdir',
+    {
+      title: 'Create folder',
+      description: 'Create a folder inside the sandbox, including missing parents. Succeeds if it already exists.',
+      inputSchema: {
+        path: z.string().min(1).describe('Folder path relative to the sandbox root.'),
+        recursive: z.boolean().default(true).describe('Create missing parent folders.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    tool('fs_mkdir', async ({ path: inputPath, recursive }) => {
+      const target = resolveInside(inputPath);
+      await fsp.mkdir(target, { recursive });
+
+      return json({ path: toRelative(target), created: true });
+    }),
+  );
+
+  server.registerTool(
+    'fs_move',
+    {
+      title: 'Move or rename',
+      description:
+        'Move or rename a file or folder inside the sandbox. Both paths must stay inside the sandbox. Set overwrite=true to replace an existing destination.',
+      inputSchema: {
+        from: z.string().min(1).describe('Existing path relative to the sandbox root.'),
+        to: z.string().min(1).describe('Destination path relative to the sandbox root.'),
+        overwrite: z.boolean().default(false).describe('Replace the destination if it exists.'),
+        create_dirs: z.boolean().default(true).describe('Create missing destination parent folders.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    tool('fs_move', async ({ from, to, overwrite, create_dirs }) => {
+      const source = resolveInside(from);
+      const target = resolveInside(to);
+      assertNotRoot(source);
+      assertNotRoot(target);
+
+      const srcStat = await fsp.lstat(source).catch(() => null);
+      if (!srcStat) throw new Error(`${toRelative(source)} does not exist.`);
+
+      await ensureParent(target, create_dirs);
+      if (await exists(target)) {
+        if (!overwrite) throw new Error(`${toRelative(target)} already exists; pass overwrite=true to replace it.`);
+        await fsp.rm(target, { recursive: true, force: true });
+      }
+
+      try {
+        await fsp.rename(source, target);
+      } catch (error) {
+        if (error.code !== 'EXDEV') throw error;
+        await fsp.cp(source, target, { recursive: srcStat.isDirectory(), force: true });
+        await fsp.rm(source, { recursive: true, force: true });
+      }
+
+      return json({ from: toRelative(source), to: toRelative(target), moved: true });
+    }),
+  );
+
+  server.registerTool(
+    'fs_copy',
+    {
+      title: 'Copy file or folder',
+      description: 'Copy a file or folder inside the sandbox. Set overwrite=true to replace an existing destination.',
+      inputSchema: {
+        from: z.string().min(1).describe('Existing path relative to the sandbox root.'),
+        to: z.string().min(1).describe('Destination path relative to the sandbox root.'),
+        overwrite: z.boolean().default(false).describe('Replace the destination if it exists.'),
+        create_dirs: z.boolean().default(true).describe('Create missing destination parent folders.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    tool('fs_copy', async ({ from, to, overwrite, create_dirs }) => {
+      const source = resolveInside(from);
+      const target = resolveInside(to);
+
+      const srcStat = await fsp.lstat(source).catch(() => null);
+      if (!srcStat) throw new Error(`${toRelative(source)} does not exist.`);
+
+      await ensureParent(target, create_dirs);
+      if (await exists(target)) {
+        if (!overwrite) throw new Error(`${toRelative(target)} already exists; pass overwrite=true to replace it.`);
+        await fsp.rm(target, { recursive: true, force: true });
+      }
+
+      if (srcStat.isDirectory()) {
+        await fsp.cp(source, target, { recursive: true, force: true });
+      } else {
+        await fsp.copyFile(source, target);
+      }
+
+      return json({ from: toRelative(source), to: toRelative(target), copied: true });
+    }),
+  );
 }
