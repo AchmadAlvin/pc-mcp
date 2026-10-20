@@ -342,4 +342,115 @@ export function registerWriteTools(server) {
       return json({ path: toRelative(target), deleted: true, type: stat.isDirectory() ? 'directory' : 'file' });
     }),
   );
+
+  server.registerTool(
+    'fs_edit',
+    {
+      title: 'Edit text file precisely',
+      description:
+        'Replace an exact string inside a UTF-8 text file. old_string must match exactly once unless replace_all=true; otherwise the call fails and reports the matching line numbers instead of guessing. Creates a backup first and verifies the written result. Use dry_run=true to preview the diff without writing.',
+      inputSchema: {
+        path: z.string().min(1).describe('File path relative to the sandbox root.'),
+        old_string: z.string().min(1).describe('Exact text to replace. Include surrounding lines to make it unique.'),
+        new_string: z.string().describe('Replacement text.'),
+        replace_all: z.boolean().default(false).describe('Replace every occurrence instead of requiring a unique match.'),
+        dry_run: z.boolean().default(false).describe('Return the diff without writing or creating a backup.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    tool('fs_edit', async ({ path: inputPath, old_string, new_string, replace_all, dry_run }) => {
+      const target = resolveInside(inputPath);
+      assertNotRoot(target);
+
+      const stat = await fsp.stat(target).catch(() => null);
+      if (!stat) throw new Error(`${toRelative(target)} does not exist. Read it with fs_read first.`);
+      if (!stat.isFile()) throw new Error(`${toRelative(target)} is not a file.`);
+      if (stat.size > config.maxWriteBytes) {
+        throw new Error(
+          `File is ${formatBytes(stat.size)}, larger than the ${formatBytes(config.maxWriteBytes)} edit limit.`,
+        );
+      }
+
+      const buffer = await fsp.readFile(target);
+      if (buffer.includes(0)) throw new Error('Binary file detected; fs_edit only works on UTF-8 text.');
+      const before = buffer.toString('utf8');
+
+      if (old_string === new_string) throw new Error('old_string and new_string are identical.');
+
+      // Accept both LF and CRLF input: the model usually sees LF from fs_read.
+      let effectiveOld = old_string;
+      let effectiveNew = new_string;
+      let count = countOccurrences(before, effectiveOld);
+
+      if (count === 0 && before.includes('\r\n') && !old_string.includes('\r\n')) {
+        const crlfOld = old_string.replace(/\r?\n/g, '\r\n');
+        const crlfCount = countOccurrences(before, crlfOld);
+        if (crlfCount > 0) {
+          effectiveOld = crlfOld;
+          effectiveNew = new_string.replace(/\r?\n/g, '\r\n');
+          count = crlfCount;
+        }
+      } else if (count === 0 && !before.includes('\r\n') && old_string.includes('\r\n')) {
+        const lfOld = old_string.replace(/\r\n/g, '\n');
+        const lfCount = countOccurrences(before, lfOld);
+        if (lfCount > 0) {
+          effectiveOld = lfOld;
+          effectiveNew = new_string.replace(/\r\n/g, '\n');
+          count = lfCount;
+        }
+      }
+
+      if (count === 0) {
+        throw new Error(
+          `old_string was not found in ${toRelative(target)}. Read the file again with fs_read and copy the exact text; do not guess.`,
+        );
+      }
+
+      if (!replace_all && count > 1) {
+        const lines = occurrenceLines(before, effectiveOld);
+        throw new Error(
+          `old_string matches ${count} times (lines ${lines.join(', ')}). Add more surrounding context or set replace_all=true.`,
+        );
+      }
+
+      const after = replace_all
+        ? before.split(effectiveOld).join(effectiveNew)
+        : before.replace(effectiveOld, effectiveNew);
+
+      checkSize(after);
+      const diff = miniDiff(before, after);
+
+      if (dry_run) {
+        return json({
+          path: toRelative(target),
+          dry_run: true,
+          applied: false,
+          replacements: replace_all ? count : 1,
+          bytes_before: buffer.length,
+          bytes_after: Buffer.byteLength(after, 'utf8'),
+          diff,
+        });
+      }
+
+      const backup_id = await backupFile(target, buffer);
+      await fsp.writeFile(target, after, 'utf8');
+
+      const writtenBuffer = await fsp.readFile(target);
+      const writtenText = writtenBuffer.toString('utf8');
+
+      return json({
+        path: toRelative(target),
+        dry_run: false,
+        applied: true,
+        replacements: replace_all ? count : 1,
+        verified: writtenText === after,
+        bytes_before: buffer.length,
+        bytes_after: writtenBuffer.length,
+        sha256_before: sha256(buffer),
+        sha256_after: sha256(writtenBuffer),
+        backup_id,
+        diff,
+      });
+    }),
+  );
 }
