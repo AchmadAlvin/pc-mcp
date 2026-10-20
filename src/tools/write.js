@@ -312,4 +312,34 @@ export function registerWriteTools(server) {
       return json({ from: toRelative(source), to: toRelative(target), copied: true });
     }),
   );
+
+  server.registerTool(
+    'fs_delete',
+    {
+      title: 'Delete file or folder',
+      description:
+        'Permanently delete a file or folder inside the sandbox. Requires confirm=true and cannot delete the sandbox root. Folders need recursive=true.',
+      inputSchema: {
+        path: z.string().min(1).describe('Path relative to the sandbox root.'),
+        recursive: z.boolean().default(false).describe('Required to delete a non-empty folder.'),
+        confirm: z.literal(true).describe('Must be true; confirms this is intentional.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    tool('fs_delete', async ({ path: inputPath, recursive }) => {
+      const target = resolveInside(inputPath);
+      assertNotRoot(target);
+
+      const stat = await fsp.lstat(target).catch(() => null);
+      if (!stat) throw new Error(`${toRelative(target)} does not exist.`);
+      if (stat.isDirectory() && !recursive) {
+        const entries = await fsp.readdir(target);
+        if (entries.length > 0) throw new Error('Folder is not empty; pass recursive=true to delete it.');
+      }
+
+      await fsp.rm(target, { recursive, force: false });
+
+      return json({ path: toRelative(target), deleted: true, type: stat.isDirectory() ? 'directory' : 'file' });
+    }),
+  );
 }
