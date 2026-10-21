@@ -97,7 +97,7 @@ Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
 - **Secret deny list:** .env, .ssh, .aws, id_rsa, *.pem/key/pfx/p12/kdbx, credentials and
   browser cookie stores are blocked.
 - **Shell is not sandboxed:** shell_run runs with your user rights. The blocklist is not a
-  security boundary.
+  security boundary. Treat every command as code you are running yourself.
 - **Auth:** 32-byte token via /t/:token/mcp, Authorization: Bearer or x-mcp-token.
 - **Audit:** every tool call is written to logs/audit.jsonl.
 - **Pause switch:** create a PAUSE file in the repo root to reject all requests with 503.
