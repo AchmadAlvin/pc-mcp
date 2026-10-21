@@ -453,4 +453,58 @@ export function registerWriteTools(server) {
       });
     }),
   );
+
+  server.registerTool(
+    'fs_restore',
+    {
+      title: 'Restore file from backup',
+      description:
+        'Restore a file from a backup created by fs_edit. Pass backup_id from the edit result, or omit it to use the most recent backup for that path. Verifies the restored content.',
+      inputSchema: {
+        path: z.string().min(1).describe('File path relative to the sandbox root.'),
+        backup_id: z.string().min(1).optional().describe('Backup id returned by fs_edit. Omit for the latest backup.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    tool('fs_restore', async ({ path: inputPath, backup_id }) => {
+      const target = resolveInside(inputPath);
+      const relative = toRelative(target);
+      assertNotRoot(target);
+
+      let meta;
+      let content;
+
+      if (backup_id) {
+        const found = await readBackup(backup_id);
+        meta = found.meta;
+        content = found.content;
+        if (meta.path !== relative) {
+          throw new Error(`Backup ${backup_id} belongs to ${meta.path}, not ${relative}.`);
+        }
+      } else {
+        const latest = await latestBackupFor(relative);
+        if (!latest) throw new Error(`No backup found for ${relative}.`);
+        const found = await readBackup(latest.id);
+        meta = found.meta;
+        content = found.content;
+      }
+
+      const existing = await fsp.readFile(target).catch(() => null);
+      await ensureParent(target, true);
+      await fsp.writeFile(target, content);
+
+      const written = await fsp.readFile(target);
+
+      return json({
+        path: relative,
+        restored_from: meta.id,
+        backup_created: meta.created,
+        bytes_before: existing?.length ?? null,
+        bytes_after: written.length,
+        sha256_before: existing ? sha256(existing) : null,
+        sha256_after: sha256(written),
+        verified: written.equals(content),
+      });
+    }),
+  );
 }
