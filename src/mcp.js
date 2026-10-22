@@ -4,6 +4,7 @@ import { config, mode, projectRoot } from './config.js';
 import { registerSysTools } from './tools/sys.js';
 import { registerFsTools } from './tools/fs.js';
 import { registerWriteTools } from './tools/write.js';
+import { registerShellTools } from './tools/shell.js';
 import { ok, tool } from './result.js';
 
 
@@ -31,6 +32,11 @@ function buildInstructions() {
     parts.push('This server is read-only: it cannot write, delete or move files.');
   }
 
+  if (config.shellEnabled) {
+    parts.push(
+      'shell_run executes PowerShell with the same Windows user privileges as the server. It is NOT confined to the sandbox, so it can touch the whole PC. Use it carefully and prefer fs_* tools for file work.',
+    );
+  }
 
 
   return parts.join('\n');
@@ -48,6 +54,7 @@ export function createMcpServer() {
   registerSysTools(server);
   registerFsTools(server);
   if (config.writeEnabled) registerWriteTools(server);
+  if (config.shellEnabled) registerShellTools(server);
 
   server.registerTool(
     'capabilities',
@@ -83,6 +90,7 @@ export function createMcpServer() {
           'fs_restore',
         );
       }
+      if (config.shellEnabled) tools.push('shell_run');
 
       return ok(
         JSON.stringify(
