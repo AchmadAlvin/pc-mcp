@@ -11,6 +11,17 @@ const MAX_OUTPUT_BYTES = 512 * 1024;
 const DENY_PATTERNS = [
   /\bformat(\.com)?\s+[a-z]:/i,
   /\bdiskpart\b/i,
+  /\bbcdedit\b/i,
+  /\bvssadmin\s+delete\b/i,
+  /\bcipher\s+\/w\b/i,
+  /\b(shutdown|restart-computer|stop-computer)\b/i,
+  /\breg\s+delete\s+.*hklm/i,
+  /\bnet\s+user\s+.*\/delete/i,
+  /\b(del|erase)\s+\/[fsq].*[a-z]:\\?\s*$/i,
+  /\brmdir\s+\/s\s+\/q\s+[a-z]:\\?\s*$/i,
+  /\bremove-item\b.*(-recurse|\/r\b).*\b[a-z]:[\\/]\s*$/i,
+  /\btakeown\b.*\/r\b/i,
+  /\bicacls\b.*[a-z]:\\\s+\/reset\b/i,
 ];
 
 function checkCommand(command) {
