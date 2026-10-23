@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test:client": "node scripts/smoke-test.js"
+    "test:client": "node scripts/smoke-test.js",
+    "test:rw": "node scripts/smoke-rw.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

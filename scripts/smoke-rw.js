@@ -1,0 +1,210 @@
+// CRUD + shell test through MCP (local by default, to avoid edge rate limits).
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+
+dotenv.config({ path: path.resolve('.env') });
+
+const base = process.env.BASE_URL || `http://127.0.0.1:${process.env.PORT}`;
+const url = `${base}/t/${process.env.MCP_TOKEN}/mcp`;
+
+let id = 0;
+async function rpc(method, params) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+  });
+  const text = await response.text();
+  if (text.startsWith('event:')) {
+    const line = text.split('\n').find((l) => l.startsWith('data:'));
+    return JSON.parse(line.slice(5));
+  }
+  return JSON.parse(text);
+}
+
+async function call(name, args) {
+  const response = await rpc('tools/call', { name, arguments: args });
+  if (response.error) return { ok: false, text: `RPC error: ${response.error.message}` };
+  const text = response.result?.content?.[0]?.text ?? '';
+  return { ok: !response.result?.isError, text };
+}
+
+let pass = 0;
+let fail = 0;
+function check(label, condition, detail = '') {
+  if (condition) {
+    pass += 1;
+    console.log(`PASS  ${label}`);
+  } else {
+    fail += 1;
+    console.log(`FAIL  ${label}${detail ? ` :: ${String(detail).slice(0, 300)}` : ''}`);
+  }
+}
+
+function parse(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+await rpc('initialize', {
+  protocolVersion: '2025-06-18',
+  capabilities: {},
+  clientInfo: { name: 'smoke-rw', version: '0' },
+});
+
+const list = await rpc('tools/list', {});
+const names = list.result.tools.map((t) => t.name);
+for (const tool of [
+  'fs_write',
+  'fs_append',
+  'fs_mkdir',
+  'fs_move',
+  'fs_copy',
+  'fs_delete',
+  'fs_edit',
+  'fs_restore',
+  'code_search',
+  'git_log',
+  'git_commit',
+  'capabilities',
+  'shell_run',
+]) {
+  check(`tool registered: ${tool}`, names.includes(tool), names.join(','));
+}
+
+// Remove leftovers from an interrupted earlier run.
+await call('fs_delete', { path: '.mcp-test', recursive: true, confirm: true });
+await call('fs_delete', { path: '.mcp-test-git', recursive: true, confirm: true });
+
+const w1 = await call('fs_write', { path: '.mcp-test/hello.txt', content: 'halo dari smoke-rw\n' });
+check('fs_write creates file', w1.ok && /created|overwritten/.test(w1.text), w1.text);
+const w1Json = parse(w1.text);
+check(
+  'fs_write verifies and hashes',
+  w1.ok && w1Json?.verified === true && /^[a-f0-9]{64}$/.test(w1Json?.sha256 ?? ''),
+  w1.text,
+);
+
+const r1 = await call('fs_read', { path: '.mcp-test/hello.txt' });
+check('fs_read sees content', r1.ok && r1.text.includes('halo dari smoke-rw'), r1.text);
+
+const a1 = await call('fs_append', { path: '.mcp-test/hello.txt', content: 'baris kedua\n' });
+check('fs_append works', a1.ok, a1.text);
+
+const c1 = await call('fs_copy', { from: '.mcp-test/hello.txt', to: '.mcp-test/copy.txt' });
+check('fs_copy works', c1.ok, c1.text);
+
+const m1 = await call('fs_move', { from: '.mcp-test/copy.txt', to: '.mcp-test/moved.txt' });
+check('fs_move works', m1.ok, m1.text);
+
+const s1 = await call('shell_run', { command: 'Get-Location; Get-Content .mcp-test/moved.txt; node -v', cwd: '.' });
+check(
+  'shell_run executes',
+  s1.ok && /baris kedua/.test(s1.text) && /v\d+\./.test(s1.text),
+  s1.text,
+);
+
+const blocked = await call('shell_run', { command: 'shutdown /s /t 0' });
+check('shell blocks shutdown', !blocked.ok && /blocked/i.test(blocked.text), blocked.text);
+
+const noConfirm = await call('fs_delete', { path: '.mcp-test/moved.txt' });
+check('fs_delete requires confirm', !noConfirm.ok, noConfirm.text);
+
+const d1 = await call('fs_delete', { path: '.mcp-test/moved.txt', confirm: true });
+check('fs_delete file', d1.ok, d1.text);
+
+const emptyDir = await call('fs_delete', { path: '.mcp-test', confirm: true });
+check('fs_delete non-empty folder needs recursive', !emptyDir.ok, emptyDir.text);
+
+const d2 = await call('fs_delete', { path: '.mcp-test', recursive: true, confirm: true });
+check('fs_delete folder recursive', d2.ok, d2.text);
+
+const escape = await call('fs_write', { path: '../escape.txt', content: 'nope' });
+check('write outside sandbox blocked', !escape.ok, escape.text);
+
+const secret = await call('fs_write', { path: '.env', content: 'nope' });
+check('.env write blocked', !secret.ok && /secret-file/i.test(secret.text), secret.text);
+
+const rootDelete = await call('fs_delete', { path: '.', recursive: true, confirm: true });
+check('sandbox root delete blocked', !rootDelete.ok, rootDelete.text);
+
+// --- fs_edit / fs_restore ---
+await call('fs_write', { path: '.mcp-test/edit.txt', content: 'alpha\nbeta\ngamma\n' });
+
+const editDry = await call('fs_edit', {
+  path: '.mcp-test/edit.txt',
+  old_string: 'beta',
+  new_string: 'BETA',
+  dry_run: true,
+});
+const dryJson = parse(editDry.text);
+check('fs_edit dry_run does not write', editDry.ok && dryJson?.applied === false, editDry.text);
+
+const afterDry = await call('fs_read', { path: '.mcp-test/edit.txt' });
+check('fs_edit dry_run left file unchanged', afterDry.text.includes('beta'), afterDry.text);
+
+const edit1 = await call('fs_edit', { path: '.mcp-test/edit.txt', old_string: 'beta', new_string: 'BETA' });
+const edit1Json = parse(edit1.text);
+check(
+  'fs_edit applies unique change and verifies',
+  edit1.ok && edit1Json?.verified === true && edit1Json?.replacements === 1,
+  edit1.text,
+);
+check('fs_edit returns backup id', Boolean(edit1Json?.backup_id), edit1.text);
+check('fs_edit returns sha256', /^[a-f0-9]{64}$/.test(edit1Json?.sha256_after ?? ''), edit1.text);
+
+const readAfterEdit = await call('fs_read', { path: '.mcp-test/edit.txt' });
+check(
+  'fs_edit content persisted',
+  readAfterEdit.text.includes('BETA') && !readAfterEdit.text.includes('beta'),
+  readAfterEdit.text,
+);
+
+await call('fs_write', { path: '.mcp-test/ambiguous.txt', content: 'TODO one\nTODO two\n' });
+const ambiguous = await call('fs_edit', {
+  path: '.mcp-test/ambiguous.txt',
+  old_string: 'TODO',
+  new_string: 'DONE',
+});
+check('fs_edit refuses ambiguous match', !ambiguous.ok && /matches 2/.test(ambiguous.text), ambiguous.text);
+
+const restore = await call('fs_restore', { path: '.mcp-test/edit.txt' });
+const restoreJson = parse(restore.text);
+check('fs_restore reverts latest backup', restore.ok && restoreJson?.verified === true, restore.text);
+
+const readRestored = await call('fs_read', { path: '.mcp-test/edit.txt' });
+check(
+  'fs_restore content is original',
+  readRestored.text.includes('beta') && !readRestored.text.includes('BETA'),
+  readRestored.text,
+);
+
+const statHash = await call('fs_stat', { path: '.mcp-test/edit.txt', hash: true });
+const statJson = parse(statHash.text);
+check('fs_stat returns sha256 when asked', /^[a-f0-9]{64}$/.test(statJson?.sha256 ?? ''), statHash.text);
+
+await call('fs_write', { path: '.mcp-test/crlf.txt', content: 'line one\r\nline two\r\nline three\r\n' });
+const crlfEdit = await call('fs_edit', {
+  path: '.mcp-test/crlf.txt',
+  old_string: 'line two\nline three',
+  new_string: 'LINE TWO\nLINE THREE',
+});
+check(
+  'fs_edit handles CRLF file with LF input',
+  crlfEdit.ok && parse(crlfEdit.text)?.verified === true,
+  crlfEdit.text,
+);
+
+// Cleanup.
+await call('fs_delete', { path: '.mcp-test-git', recursive: true, confirm: true });
+await call('fs_delete', { path: '.mcp-test', recursive: true, confirm: true });
+
+console.log(`\n${fail === 0 ? 'ALL RW TESTS PASSED' : 'SOME TESTS FAILED'} (${pass} passed, ${fail} failed)`);
+process.exit(fail === 0 ? 0 : 1);
