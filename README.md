@@ -87,6 +87,8 @@ Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
 | `git_commit` | Stage and commit; never pushes. |
 | `shell_run` | Run PowerShell with a timeout and blocklist. |
 
+`fs_edit` refuses ambiguous matches. Backups live in `logs/backups/<id>/`.
+
 
 ---
 
