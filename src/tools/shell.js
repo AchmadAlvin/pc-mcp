@@ -75,7 +75,7 @@ export function registerShellTools(server) {
       return new Promise((resolve, reject) => {
         const child = spawn(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', command],
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
           {
             cwd: workdir,
             env: sanitizedEnv(),
