@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { config, mode, projectRoot } from './config.js';
 import { registerSysTools } from './tools/sys.js';
 import { registerFsTools } from './tools/fs.js';
+import { registerSearchTools } from './tools/search.js';
 import { registerWriteTools } from './tools/write.js';
 import { registerShellTools } from './tools/shell.js';
 import { ok, tool } from './result.js';
@@ -44,7 +45,7 @@ function buildInstructions() {
 
 export function createMcpServer() {
   const server = new McpServer(
-    { name: 'pc-mcp', version: '0.1.0' },
+    { name: 'pc-mcp', version: '0.2.0' },
     {
       capabilities: { tools: {} },
       instructions: buildInstructions(),
@@ -53,6 +54,7 @@ export function createMcpServer() {
 
   registerSysTools(server);
   registerFsTools(server);
+  registerSearchTools(server);
   if (config.writeEnabled) registerWriteTools(server);
   if (config.shellEnabled) registerShellTools(server);
 
@@ -76,6 +78,7 @@ export function createMcpServer() {
         'fs_read',
         'fs_search',
         'fs_recent',
+        'code_search',
       ];
 
       if (config.writeEnabled) {
