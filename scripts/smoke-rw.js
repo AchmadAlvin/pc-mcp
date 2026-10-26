@@ -202,6 +202,60 @@ check(
   crlfEdit.text,
 );
 
+// --- code_search ---
+await call('fs_write', { path: '.mcp-test/code/a.js', content: 'const needleFunction = 1;\n' });
+await call('fs_write', { path: '.mcp-test/code/b.ts', content: 'const needleFunction = 2;\n' });
+
+const search = await call('code_search', { query: 'needleFunction', path: '.mcp-test/code', glob: '*.js' });
+const searchJson = parse(search.text);
+check('code_search finds match', search.ok && searchJson?.count === 1, search.text);
+check(
+  'code_search honors glob',
+  (searchJson?.matches ?? []).every((match) => match.file.endsWith('.js')),
+  search.text,
+);
+
+const contextSearch = await call('code_search', {
+  query: 'needleFunction',
+  path: '.mcp-test/code',
+  glob: '*.js',
+  context_lines: 1,
+});
+const contextJson = parse(contextSearch.text);
+check(
+  'code_search returns context lines',
+  contextSearch.ok && (contextJson?.matches?.[0]?.context ?? []).length > 0,
+  contextSearch.text,
+);
+
+const literal = await call('code_search', {
+  query: 'needleFunction',
+  path: '.mcp-test/code',
+  fixed_strings: true,
+  case_sensitive: true,
+});
+const literalJson = parse(literal.text);
+check('code_search literal mode finds both files', literal.ok && literalJson?.count === 2, literal.text);
+
+fs.mkdirSync(path.join(process.env.MCP_ROOT, '.mcp-test', 'secret'), { recursive: true });
+fs.writeFileSync(
+  path.join(process.env.MCP_ROOT, '.mcp-test', 'secret', 'credentials.json'),
+  'MCP_TOKEN=should-not-be-searchable\n',
+  'utf8',
+);
+
+const secretSearch = await call('code_search', {
+  query: 'MCP_TOKEN=',
+  path: '.mcp-test/secret',
+  fixed_strings: true,
+});
+const secretJson = parse(secretSearch.text);
+check(
+  'code_search hides secret files',
+  secretSearch.ok && !(secretJson?.matches ?? []).some((match) => /(^|\/)\.env$/.test(match.file)),
+  secretSearch.text,
+);
+
 // Cleanup.
 await call('fs_delete', { path: '.mcp-test-git', recursive: true, confirm: true });
 await call('fs_delete', { path: '.mcp-test', recursive: true, confirm: true });
