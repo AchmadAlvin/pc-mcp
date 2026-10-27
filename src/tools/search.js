@@ -9,6 +9,7 @@ import { json, tool } from '../result.js';
 const execFileAsync = promisify(execFile);
 
 const RG_EXCLUDES = [
+  '!**/node_modules/**',
   '!**/.git/**',
   '!**/dist/**',
   '!**/build/**',
