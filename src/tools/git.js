@@ -1,0 +1,101 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { resolveInside, toRelative } from '../safety.js';
+import { json, ok, tool } from '../result.js';
+
+const execFileAsync = promisify(execFile);
+
+async function ensureRepo(target) {
+  const stat = await fsp.stat(target).catch(() => null);
+  if (!stat || !stat.isDirectory()) throw new Error('Path must be an existing folder inside the sandbox.');
+
+  const gitDir = path.join(target, '.git');
+  const hasGit = await fsp.stat(gitDir).then(() => true).catch(() => false);
+  if (!hasGit) throw new Error(`${toRelative(target)} is not a git repository.`);
+}
+
+async function runGit(args, cwd) {
+  try {
+    const { stdout, stderr } = await execFileAsync('git', ['-C', cwd, ...args], {
+      timeout: 20_000,
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return { stdout, stderr, ok: true };
+  } catch (error) {
+    throw new Error((error.stderr || error.message || 'git failed').toString().trim().slice(0, 2000));
+  }
+}
+
+async function runGitResult(args, cwd) {
+  try {
+    const { stdout, stderr } = await execFileAsync('git', ['-C', cwd, ...args], {
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return { code: 0, stdout, stderr };
+  } catch (error) {
+    return {
+      code: typeof error.code === 'number' ? error.code : 1,
+      stdout: error.stdout ?? '',
+      stderr: error.stderr ?? error.message ?? '',
+    };
+  }
+}
+
+export function registerGitTools(server) {
+  server.registerTool(
+    'git_status',
+    {
+      title: 'Git status',
+      description: 'Show branch and changed files for a git repository inside the sandbox. Read-only.',
+      inputSchema: {
+        repo: z.string().min(1).describe('Repository folder relative to the sandbox root.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('git_status', async ({ repo }) => {
+      const target = resolveInside(repo);
+      await ensureRepo(target);
+      const { stdout } = await runGit(['status', '--porcelain=v1', '--branch', '--untracked-files=normal'], target);
+
+      return ok(
+        `# git status: ${toRelative(target)}\n\n${stdout.trim() || '(working tree clean)'}`,
+      );
+    }),
+  );
+
+  server.registerTool(
+    'git_diff',
+    {
+      title: 'Git diff',
+      description:
+        'Show the current diff of a git repository inside the sandbox. Use stat=true for a compact summary. Read-only.',
+      inputSchema: {
+        repo: z.string().min(1).describe('Repository folder relative to the sandbox root.'),
+        staged: z.boolean().default(false).describe('Show staged changes instead of unstaged.'),
+        stat: z.boolean().default(false).describe('Show diffstat instead of the full patch.'),
+        path: z.string().optional().describe('Optional file or folder inside the repo to limit the diff.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('git_diff', async ({ repo, staged, stat, path: limitPath }) => {
+      const target = resolveInside(repo);
+      await ensureRepo(target);
+
+      const args = ['diff', '--no-color'];
+      if (staged) args.push('--cached');
+      if (stat) args.push('--stat');
+      if (limitPath) args.push('--', String(limitPath));
+
+      const { stdout } = await runGit(args, target);
+      return ok(`# git diff: ${toRelative(target)}\n\n${stdout.trim() || '(no changes)'}`);
+    }),
+  );
+
+}

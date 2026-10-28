@@ -6,6 +6,7 @@ import { registerFsTools } from './tools/fs.js';
 import { registerSearchTools } from './tools/search.js';
 import { registerWriteTools } from './tools/write.js';
 import { registerShellTools } from './tools/shell.js';
+import { registerGitTools } from './tools/git.js';
 import { ok, tool } from './result.js';
 
 
@@ -57,6 +58,7 @@ export function createMcpServer() {
   registerSearchTools(server);
   if (config.writeEnabled) registerWriteTools(server);
   if (config.shellEnabled) registerShellTools(server);
+  registerGitTools(server);
 
   server.registerTool(
     'capabilities',
@@ -79,6 +81,9 @@ export function createMcpServer() {
         'fs_search',
         'fs_recent',
         'code_search',
+        'git_status',
+        'git_diff',
+        'git_log',
       ];
 
       if (config.writeEnabled) {
@@ -91,6 +96,7 @@ export function createMcpServer() {
           'fs_delete',
           'fs_edit',
           'fs_restore',
+          'git_commit',
         );
       }
       if (config.shellEnabled) tools.push('shell_run');
