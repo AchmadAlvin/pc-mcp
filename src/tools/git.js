@@ -139,4 +139,66 @@ export function registerGitTools(server) {
     }),
   );
 
+  if (config.writeEnabled) {
+    server.registerTool(
+      'git_commit',
+      {
+        title: 'Stage and commit',
+        description:
+          'Stage changes and create a commit in a repository inside the sandbox. With no paths it stages everything (git add -A). Fails when there is nothing staged. Does not push. Returns the short hash and changed files as proof.',
+        inputSchema: {
+          repo: z.string().min(1).describe('Repository folder relative to the sandbox root.'),
+          message: z.string().min(3).max(2000).describe('Commit message.'),
+          paths: z.array(z.string().min(1)).max(50).default([]).describe('Optional paths to stage; empty stages everything.'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: true },
+      },
+      tool('git_commit', async ({ repo, message, paths }) => {
+        const target = resolveInside(repo);
+        await ensureRepo(target);
+        const repoRel = toRelative(target);
+
+        const stagePaths = [];
+        for (const entry of paths) {
+          const combined = path.isAbsolute(entry) ? entry : path.join(repoRel, entry);
+          const absolute = resolveInside(combined);
+          const relative = path.relative(target, absolute);
+          if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+            throw new Error(`${entry} is outside ${repoRel}.`);
+          }
+          stagePaths.push(relative);
+        }
+
+        const addArgs = stagePaths.length > 0 ? ['add', '--', ...stagePaths] : ['add', '-A'];
+        const addResult = await runGitResult(addArgs, target);
+        if (addResult.code !== 0) {
+          throw new Error(`git add failed: ${(addResult.stderr || addResult.stdout).trim().slice(0, 2000)}`);
+        }
+
+        const check = await runGitResult(['diff', '--cached', '--quiet'], target);
+        if (check.code === 0) throw new Error('No staged changes; nothing to commit.');
+        if (check.code !== 1) {
+          throw new Error(`git diff --cached failed: ${(check.stderr || check.stdout).trim().slice(0, 2000)}`);
+        }
+
+        const commit = await runGitResult(['commit', '-m', message], target);
+        if (commit.code !== 0) {
+          throw new Error(`git commit failed: ${(commit.stderr || commit.stdout).trim().slice(0, 2000)}`);
+        }
+
+        const hash = await runGitResult(['rev-parse', '--short', 'HEAD'], target);
+        const changed = await runGitResult(['show', '--name-only', '--format=', 'HEAD'], target);
+        const files = changed.stdout.split(/\r?\n/).filter(Boolean);
+
+        return json({
+          repo: repoRel,
+          commit: hash.stdout.trim(),
+          message,
+          files_changed: files.length,
+          files: files.slice(0, 50),
+          files_truncated: files.length > 50,
+        });
+      }),
+    );
+  }
 }
