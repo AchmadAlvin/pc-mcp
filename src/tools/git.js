@@ -98,4 +98,45 @@ export function registerGitTools(server) {
     }),
   );
 
+  server.registerTool(
+    'git_log',
+    {
+      title: 'Git commit history',
+      description: 'List recent commits for a git repository inside the sandbox. Read-only.',
+      inputSchema: {
+        repo: z.string().min(1).describe('Repository folder relative to the sandbox root.'),
+        limit: z.number().int().min(1).max(100).default(20).describe('How many commits to return.'),
+        path: z.string().optional().describe('Optional file or folder inside the repo to limit history.'),
+        oneline: z.boolean().default(false).describe('Return only hash and subject.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('git_log', async ({ repo, limit, path: limitPath, oneline }) => {
+      const target = resolveInside(repo);
+      await ensureRepo(target);
+
+      const args = ['log', '-n', String(limit), '--date=iso-strict', '--pretty=format:%h%x1f%an%x1f%ad%x1f%s'];
+      if (limitPath) args.push('--', String(limitPath));
+
+      const result = await runGitResult(args, target);
+      if (result.code !== 0) {
+        const message = result.stderr.trim();
+        if (/does not have any commits|bad default revision|unknown revision|ambiguous argument/i.test(message)) {
+          return json({ repo: toRelative(target), count: 0, commits: [], note: 'Repository has no commits yet.' });
+        }
+        throw new Error(message.slice(0, 2000) || 'git log failed.');
+      }
+
+      const commits = result.stdout
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const [hash, author, date, subject] = line.split('\x1f');
+          return oneline ? { hash, subject } : { hash, author, date, subject };
+        });
+
+      return json({ repo: toRelative(target), count: commits.length, commits });
+    }),
+  );
+
 }
