@@ -9,6 +9,9 @@ import { registerShellTools } from './tools/shell.js';
 import { registerGitTools } from './tools/git.js';
 import { ok, tool } from './result.js';
 
+const scriptsDir = path.join(projectRoot, 'scripts');
+const pdfScript = path.join(scriptsDir, 'pdf-text.ps1');
+const ocrScript = path.join(scriptsDir, 'ocr.ps1');
 
 function buildInstructions() {
   const parts = [
@@ -16,13 +19,15 @@ function buildInstructions() {
     'Evidence rules (mandatory):',
     '1. Never claim an action succeeded unless the tool result says so. Quote the returned path, exit_code or sha256.',
     '2. If a tool fails, times out or is truncated, say exactly that and include the error. Never invent missing output.',
-    '3. Never claim you can see images, screenshots, photos, diagrams or PDF layout. This connector receives text only.',
+    '3. Never claim you can see images, screenshots, photos, diagrams or PDF layout. This connector receives text only. Use the PDF and OCR commands below and read their text output.',
     '4. When asked whether you can do something, call capabilities first and answer only from its list. If a tool or capability is absent, say you cannot do it.',
     '5. Read before you write: use fs_read or code_search, then fs_edit. Never guess file contents or command output.',
     '6. fs_edit fails on ambiguous matches by design. Add surrounding context instead of forcing replace_all.',
     '7. After fs_edit or fs_write, report verified, the returned sha256 (or sha256_after) and backup_id when present.',
     '8. If a result is truncated, say it is truncated. Page through large files instead of inferring the rest.',
     '9. The sandbox root contains many projects. Search a specific project folder; searching "." can be slow or time out.',
+    `PDF text: shell_run { command: "pdftotext -layout -f 1 -l 5 \\"<file>\\" -" } or shell_run { command: "& \\"${pdfScript}\\" -Path \\"<file>\\" -From 1 -To 5" }. If it reports little or no text, the PDF is scanned; use OCR on rendered page images.`,
+    `OCR: shell_run { command: "& \\"${ocrScript}\\" -Path \\"<image>\\"" }. Windows OCR language is en-US; Indonesian text is usually readable but punctuation can be wrong. OCR returns text, not visual understanding.`,
     `Output is capped at ${config.maxOutputChars} characters per tool result. Page long documents with -From/-To or fs_read offset/limit.`,
   ];
 
@@ -118,11 +123,17 @@ export function createMcpServer() {
             },
             not_supported: [
               'Receiving image, screenshot or PDF bytes as MCP content; the Gemini connector forwards text blocks only.',
+              'Seeing photos, diagrams, UI layout or scanned pages directly. OCR returns text, not visual understanding.',
               'Reading files blocked by the secret policy: .env, *.key, *.pem, .ssh, credentials, cookies.',
               'Accessing paths outside the sandbox root with fs_* tools. shell_run is not confined.',
               'git push or any network git operation.',
               'Clicking the Windows desktop or native apps.',
             ],
+            workarounds: {
+              pdf_text: `shell_run: pdftotext -layout -f <from> -l <to> "<file>" -  (or & "${pdfScript}" -Path "<file>" -From <from> -To <to>)`,
+              ocr: `shell_run: & "${ocrScript}" -Path "<image>"`,
+              image_vision: 'Not available through this connector. Ask the user to attach the image in the chat.',
+            },
           },
           null,
           2,
