@@ -25,7 +25,12 @@ PC MCP lets an MCP client list and read files inside a sandbox folder on your PC
 
 - Windows 10 or 11
 - Node.js 20+
-- An MCP client that supports Streamable HTTP
+- cloudflared (Cloudflare Tunnel)
+- Chrome for browser automation (optional)
+- ripgrep for faster code_search (optional, there is a fallback)
+- Poppler for pdftotext (optional, for PDF text)
+- A Cloudflare account with a domain for a stable URL (optional)
+- An MCP client that supports Streamable HTTP, such as a Gemini custom connector
 
 
 ---
@@ -87,7 +92,20 @@ Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
 | `git_commit` | Stage and commit; never pushes. |
 | `shell_run` | Run PowerShell with a timeout and blocklist. |
 
-`fs_edit` refuses ambiguous matches. Backups live in `logs/backups/<id>/`.
+
+---
+
+## PDFs and OCR
+
+The connector forwards text blocks only. PC MCP extracts text on the PC:
+
+```powershell
+pdftotext -layout -f 1 -l 5 "document.pdf" -
+.\scripts\pdf-text.ps1 -Path "document.pdf" -From 1 -To 5
+.\scripts\ocr.ps1 -Path "screenshot.png"
+```
+
+A scanned PDF has no text layer. Render its pages to images first, then run OCR.
 
 
 ---
@@ -99,7 +117,7 @@ Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
 - **Secret deny list:** .env, .ssh, .aws, id_rsa, *.pem/key/pfx/p12/kdbx, credentials and
   browser cookie stores are blocked.
 - **Shell is not sandboxed:** shell_run runs with your user rights. The blocklist is not a
-  security boundary. Treat every command as code you are running yourself.
+  security boundary.
 - **Auth:** 32-byte token via /t/:token/mcp, Authorization: Bearer or x-mcp-token.
 - **Audit:** every tool call is written to logs/audit.jsonl.
 - **Pause switch:** create a PAUSE file in the repo root to reject all requests with 503.
