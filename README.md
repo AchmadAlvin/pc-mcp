@@ -106,6 +106,7 @@ pdftotext -layout -f 1 -l 5 "document.pdf" -
 ```
 
 A scanned PDF has no text layer. Render its pages to images first, then run OCR.
+OCR returns text, not visual understanding.
 
 
 ---
