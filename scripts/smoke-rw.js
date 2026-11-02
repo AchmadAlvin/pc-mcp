@@ -256,6 +256,49 @@ check(
   secretSearch.text,
 );
 
+// --- git ---
+await call('shell_run', {
+  command:
+    'git init .mcp-test-git; git -C .mcp-test-git config user.email smoke@example.test; git -C .mcp-test-git config user.name Smoke',
+});
+
+const emptyLog = await call('git_log', { repo: '.mcp-test-git' });
+check('git_log handles empty repo', emptyLog.ok && /no commits/i.test(emptyLog.text), emptyLog.text);
+
+await call('fs_write', { path: '.mcp-test-git/app.js', content: 'export const value = 1;\n' });
+const commit = await call('git_commit', { repo: '.mcp-test-git', message: 'test: initial commit' });
+const commitJson = parse(commit.text);
+check(
+  'git_commit creates commit',
+  commit.ok && /^[a-f0-9]{7,}$/.test(commitJson?.commit ?? ''),
+  commit.text,
+);
+
+const log = await call('git_log', { repo: '.mcp-test-git' });
+const logJson = parse(log.text);
+check(
+  'git_log lists commit',
+  log.ok && logJson?.count === 1 && logJson?.commits?.[0]?.subject === 'test: initial commit',
+  log.text,
+);
+
+const emptyCommit = await call('git_commit', { repo: '.mcp-test-git', message: 'test: nothing' });
+check('git_commit refuses empty commit', !emptyCommit.ok && /nothing to commit/i.test(emptyCommit.text), emptyCommit.text);
+
+// --- capabilities ---
+const caps = await call('capabilities', {});
+const capsJson = parse(caps.text);
+check(
+  'capabilities lists tools',
+  caps.ok && Array.isArray(capsJson?.tools) && capsJson.tools.includes('fs_edit'),
+  caps.text,
+);
+check(
+  'capabilities declares missing vision',
+  (capsJson?.not_supported ?? []).some((line) => /image/i.test(line)),
+  caps.text,
+);
+
 // Cleanup.
 await call('fs_delete', { path: '.mcp-test-git', recursive: true, confirm: true });
 await call('fs_delete', { path: '.mcp-test', recursive: true, confirm: true });
