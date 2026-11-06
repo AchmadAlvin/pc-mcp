@@ -180,7 +180,11 @@ export function registerFsTools(server) {
       const stat = await fsp.stat(target);
 
       if (!stat.isFile()) throw new Error(`${toRelative(target)} is not a file.`);
-      if (stat.size > 10 * 1024 * 1024) throw new Error('File is too large to read.');
+      if (stat.size > config.maxReadBytes) {
+        throw new Error(
+          `File is ${formatBytes(stat.size)}, larger than the ${formatBytes(config.maxReadBytes)} read limit.`,
+        );
+      }
 
       const buffer = await fsp.readFile(target);
       let text;
