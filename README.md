@@ -114,7 +114,7 @@ OCR returns text, not visual understanding.
 ## Security model
 
 - **Path sandbox:** fs_* tools are resolved inside MCP_ROOT; absolute paths, .., UNC paths
-  and junctions/symlinks that escape the root are rejected.
+  and junctions/symlinks that escape the root are rejected. This is enforced for every tool.
 - **Secret deny list:** .env, .ssh, .aws, id_rsa, *.pem/key/pfx/p12/kdbx, credentials and
   browser cookie stores are blocked.
 - **Shell is not sandboxed:** shell_run runs with your user rights. The blocklist is not a
