@@ -106,7 +106,6 @@ pdftotext -layout -f 1 -l 5 "document.pdf" -
 ```
 
 A scanned PDF has no text layer. Render its pages to images first, then run OCR.
-OCR returns text, not visual understanding.
 
 
 ---
@@ -114,7 +113,7 @@ OCR returns text, not visual understanding.
 ## Security model
 
 - **Path sandbox:** fs_* tools are resolved inside MCP_ROOT; absolute paths, .., UNC paths
-  and junctions/symlinks that escape the root are rejected. This is enforced for every tool.
+  and junctions/symlinks that escape the root are rejected.
 - **Secret deny list:** .env, .ssh, .aws, id_rsa, *.pem/key/pfx/p12/kdbx, credentials and
   browser cookie stores are blocked.
 - **Shell is not sandboxed:** shell_run runs with your user rights. The blocklist is not a
@@ -137,6 +136,31 @@ OCR returns text, not visual understanding.
 | `MCP_ENABLE_WRITE` | 0 | Enable write/edit/delete tools. |
 | `MCP_ENABLE_SHELL` | 0 | Enable shell_run. Not sandboxed. |
 | `RATE_LIMIT_PER_MINUTE` | 120 | Per-IP request limit. |
+
+
+---
+
+## Tests
+
+With the server running locally:
+
+```powershell
+npm run test:client
+npm run test:rw
+```
+
+
+---
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| 404 from the tunnel | Token in the URL is wrong or rotated. |
+| 503 | A PAUSE file exists, or the server is stopped. |
+| shell_run timed out | Increase timeout_ms or MCP_SHELL_TIMEOUT_MS. |
+| fs_edit says matches N times | Add surrounding context. |
+| PDF text is empty | Likely a scanned PDF; render pages and run OCR. |
 
 
 ---
