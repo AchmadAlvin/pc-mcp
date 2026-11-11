@@ -8,5 +8,6 @@ PAUSE
 .cloudflared/*.json
 .cloudflared/config.yml
 .tunnel/
+coverage/
 .DS_Store
 Thumbs.db
