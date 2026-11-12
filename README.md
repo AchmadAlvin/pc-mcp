@@ -157,6 +157,7 @@ npm run test:rw
 | Symptom | Check |
 | --- | --- |
 | 404 from the tunnel | Token in the URL is wrong or rotated. |
+| Quick URL changed | Expected; use a named tunnel for a stable URL. |
 | 503 | A PAUSE file exists, or the server is stopped. |
 | shell_run timed out | Increase timeout_ms or MCP_SHELL_TIMEOUT_MS. |
 | fs_edit says matches N times | Add surrounding context. |
