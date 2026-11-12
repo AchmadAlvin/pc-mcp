@@ -2,6 +2,20 @@
 
 All notable changes to PC MCP are documented here.
 
+## 0.3.0 - 2026-11-12
+
+### Added
+
+- `fs_edit` with unique-match enforcement, LF/CRLF handling, dry run, backups and
+  SHA-256 verification.
+- `fs_restore` for `fs_edit` backups.
+- `code_search` backed by ripgrep, with a Node fallback.
+- `git_log` and `git_commit` (stage + commit, never push).
+- `capabilities` manifest with limits and unsupported features.
+- PDF text wrapper with scan detection, and Windows OCR wrapper.
+- Anti-hallucination instructions sent with every MCP session.
+
+
 ## 0.2.0 - 2026-10-24
 
 ### Added
