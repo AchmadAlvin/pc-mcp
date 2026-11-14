@@ -152,12 +152,27 @@ npm run test:rw
 
 ---
 
+## Named tunnel (stable URL)
+
+A quick tunnel is enough to try PC MCP. For a URL that survives restarts:
+
+```powershell
+cloudflared tunnel login
+powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 `
+  -Hostname mcp.example.com `
+  -TunnelName pc-mcp
+```
+
+The script creates the tunnel if needed, routes DNS and writes .cloudflared/config.yml.
+
+
+---
+
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
 | 404 from the tunnel | Token in the URL is wrong or rotated. |
-| Quick URL changed | Expected; use a named tunnel for a stable URL. |
 | 503 | A PAUSE file exists, or the server is stopped. |
 | shell_run timed out | Increase timeout_ms or MCP_SHELL_TIMEOUT_MS. |
 | fs_edit says matches N times | Add surrounding context. |
