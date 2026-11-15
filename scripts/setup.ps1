@@ -7,6 +7,7 @@ param(
   [string]$TunnelMode = 'quick',
   [switch]$EnableWrite,
   [switch]$EnableShell,
+  [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,8 +15,8 @@ $repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $repo
 
 $envPath = Join-Path $repo '.env'
-if (Test-Path $envPath) {
-  throw ".env already exists. Delete it first or choose another folder."
+if ((Test-Path $envPath) -and -not $Force) {
+  throw ".env already exists. Use -Force to overwrite it."
 }
 
 if (-not $Root) {
