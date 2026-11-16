@@ -183,6 +183,10 @@ if (-not $cloudflared) {
   $fallback = 'C:\Program Files (x86)\cloudflared\cloudflared.exe'
   if (Test-Path $fallback) { $cloudflared = $fallback }
 }
+if (-not $cloudflared -or -not (Test-Path $cloudflared)) {
+  throw 'cloudflared was not found. Install it first: winget install Cloudflare.cloudflared'
+}
+
 if (-not (Test-Path (Join-Path $root '.env'))) {
   throw 'File .env not found. Run scripts/setup.ps1 first.'
 }
