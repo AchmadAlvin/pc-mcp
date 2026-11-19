@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -28,6 +29,13 @@ export const config = {
   logDir: path.join(projectRoot, 'logs'),
   writeEnabled: process.env.MCP_ENABLE_WRITE === '1',
   shellEnabled: process.env.MCP_ENABLE_SHELL === '1',
+  browserEnabled: process.env.MCP_ENABLE_BROWSER === '1',
+  browserHeadless: process.env.MCP_BROWSER_HEADLESS === '1',
+  browserProfile: path.resolve(
+    process.env.MCP_BROWSER_PROFILE ||
+      path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.pc-mcp'), 'pc-mcp', 'browser-profile'),
+  ),
+  browserTimeoutMs: numberFromEnv('MCP_BROWSER_TIMEOUT_MS', 30_000),
   maxWriteBytes: numberFromEnv('MAX_WRITE_BYTES', 1_500_000),
   shellTimeoutMs: numberFromEnv('MCP_SHELL_TIMEOUT_MS', 60_000),
 };

@@ -11,12 +11,14 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test:client": "node scripts/smoke-test.js",
-    "test:rw": "node scripts/smoke-rw.js"
+    "test:rw": "node scripts/smoke-rw.js",
+    "test:browser": "node scripts/smoke-browser.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "playwright-core": "^1.65.2",
     "zod": "^4.6.7"
   },
   "license": "MIT",
