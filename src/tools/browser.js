@@ -185,6 +185,25 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_snapshot',
+    {
+      title: 'Snapshot interactive elements',
+      description:
+        'Return the current page title, URL, interactive elements with refs (e1, e2, ...) and a short text preview. Refs expire after navigation or DOM changes; take a new snapshot instead of guessing.',
+      inputSchema: {
+        max_elements: z.number().int().min(1).max(300).default(150).describe('Maximum interactive elements to return.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('browser_snapshot', ({ max_elements }) =>
+      withLock(async () => {
+        const page = await ensurePage();
+        return json(await takeSnapshot(page, max_elements));
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_close',
     {
       title: 'Close automation browser',
