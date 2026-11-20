@@ -204,6 +204,67 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_action',
+    {
+      title: 'Act on page element',
+      description:
+        'Click, fill, press, select, hover or scroll on the current page. Use a ref from the latest browser_snapshot. Never enter passwords or complete payments without explicit user confirmation.',
+      inputSchema: {
+        action: z.enum(['click', 'fill', 'press', 'select', 'hover', 'scroll']),
+        ref: z.string().optional().describe('Element ref from the latest snapshot (for click/fill/press/select/hover/scroll).'),
+        text: z.string().optional().describe('Text to type when action=fill.'),
+        key: z.string().optional().describe('Key to press when action=press, for example Enter or Control+A.'),
+        value: z.string().optional().describe('Option value when action=select.'),
+        delta_y: z.number().int().min(-5000).max(5000).default(600).describe('Pixels to scroll when action=scroll and no ref is given.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    tool('browser_action', ({ action, ref, text, key, value, delta_y }) =>
+      withLock(async () => {
+        const page = await ensurePage();
+
+        if (action === 'scroll' && !ref) {
+          await page.mouse.wheel(0, delta_y);
+          await settle(page);
+          return json({ action, url: page.url(), title: await page.title(), scrolled: delta_y });
+        }
+
+        if (!ref) throw new Error(`ref is required for action=${action}. Take a browser_snapshot first.`);
+
+        const locator = refLocator(page, ref).first();
+        if ((await locator.count()) === 0) {
+          throw new Error(`Ref ${ref} is not on the current page. Take a new snapshot.`);
+        }
+
+        if (action === 'click') await locator.click({ timeout: config.browserTimeoutMs });
+        if (action === 'fill') {
+          if (typeof text !== 'string') throw new Error('text is required for action=fill.');
+          await locator.fill(text, { timeout: config.browserTimeoutMs });
+        }
+        if (action === 'press') {
+          if (!key) throw new Error('key is required for action=press.');
+          await locator.press(key, { timeout: config.browserTimeoutMs });
+        }
+        if (action === 'select') {
+          if (typeof value !== 'string') throw new Error('value is required for action=select.');
+          await locator.selectOption(value, { timeout: config.browserTimeoutMs });
+        }
+        if (action === 'hover') await locator.hover({ timeout: config.browserTimeoutMs });
+        if (action === 'scroll') await locator.scrollIntoViewIfNeeded({ timeout: config.browserTimeoutMs });
+
+        await settle(page);
+        return json({
+          action,
+          ref,
+          url: page.url(),
+          title: await page.title(),
+          ok: true,
+        });
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_close',
     {
       title: 'Close automation browser',
