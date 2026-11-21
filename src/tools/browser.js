@@ -265,6 +265,34 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_text',
+    {
+      title: 'Read visible page text',
+      description: 'Return the visible text of the current page (truncated). Use this to read content; screenshots are not visible to the model.',
+      inputSchema: {
+        max_chars: z.number().int().min(200).max(20000).default(8000).describe('Maximum characters to return.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    tool('browser_text', ({ max_chars }) =>
+      withLock(async () => {
+        const page = await ensurePage();
+        const text = await page.evaluate(() => document.body?.innerText ?? '');
+        const normalized = String(text).replace(/\n{3,}/g, '\n\n').trim();
+        const truncated = normalized.length > max_chars;
+
+        return json({
+          url: page.url(),
+          title: await page.title(),
+          length: normalized.length,
+          truncated,
+          text: normalized.slice(0, max_chars),
+        });
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_close',
     {
       title: 'Close automation browser',
