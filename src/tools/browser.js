@@ -293,6 +293,65 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_tabs',
+    {
+      title: 'Manage browser tabs',
+      description: 'List, open, select or close tabs in the automation browser.',
+      inputSchema: {
+        action: z.enum(['list', 'new', 'select', 'close']),
+        index: z.number().int().min(0).max(50).optional().describe('Tab index for select/close.'),
+        url: z.string().optional().describe('URL to open when action=new.'),
+      },
+      annotations: { readOnlyHint: false },
+    },
+    tool('browser_tabs', ({ action, index, url }) =>
+      withLock(async () => {
+        const context = state.context ?? (await ensurePage(), state.context);
+        const describe = async () => {
+          const pages = context.pages();
+          const active = state.page;
+          return Promise.all(
+            pages.map(async (page, pageIndex) => ({
+              index: pageIndex,
+              url: page.url(),
+              title: await page.title().catch(() => ''),
+              active: page === active,
+            })),
+          );
+        };
+
+        if (action === 'list') {
+          return json({ action, tabs: await describe() });
+        }
+
+        if (action === 'new') {
+          const page = await context.newPage();
+          state.page = page;
+          if (url) await page.goto(safeUrl(url), { waitUntil: 'domcontentloaded', timeout: config.browserTimeoutMs });
+          return json({ action, tabs: await describe() });
+        }
+
+        if (typeof index !== 'number') throw new Error(`index is required for action=${action}.`);
+        const pages = context.pages();
+        const page = pages[index];
+        if (!page) throw new Error(`No tab at index ${index}. Use action=list.`);
+
+        if (action === 'select') {
+          await page.bringToFront();
+          state.page = page;
+          return json({ action, tabs: await describe() });
+        }
+
+        await page.close();
+        if (state.page === page) {
+          state.page = context.pages()[0] ?? (await context.newPage());
+        }
+        return json({ action, tabs: await describe() });
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_close',
     {
       title: 'Close automation browser',
