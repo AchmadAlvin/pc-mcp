@@ -352,6 +352,38 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_screenshot',
+    {
+      title: 'Save screenshot to disk',
+      description:
+        'Save a PNG screenshot inside the sandbox and return its path and size. The image is NOT sent to the model; use browser_text or browser_snapshot to read content.',
+      inputSchema: {
+        path: z.string().optional().describe('Destination path relative to the sandbox root. Defaults to a timestamped file.'),
+        full_page: z.boolean().default(false).describe('Capture the full scrollable page.'),
+      },
+      annotations: { readOnlyHint: false },
+    },
+    tool('browser_screenshot', ({ path: inputPath, full_page }) =>
+      withLock(async () => {
+        const page = await ensurePage();
+        const relative = inputPath || `browser-screenshot-${Date.now()}.png`;
+        const target = resolveInside(relative);
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        await page.screenshot({ path: target, fullPage: full_page, timeout: config.browserTimeoutMs });
+        const stat = await fsp.stat(target);
+
+        return json({
+          path: toRelative(target),
+          bytes: stat.size,
+          sizeHuman: formatBytes(stat.size),
+          full_page,
+          note: 'Image saved to disk only; it is not part of the model context.',
+        });
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_close',
     {
       title: 'Close automation browser',
