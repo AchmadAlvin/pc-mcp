@@ -384,6 +384,49 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_eval',
+    {
+      title: 'Evaluate JavaScript in page',
+      description:
+        'Run JavaScript in the page context and return a JSON-safe result. Cannot access the filesystem or Node. Use only when browser_action cannot do the job. Never use it to bypass confirmations or read credentials.',
+      inputSchema: {
+        script: z.string().min(1).max(8000).describe('Expression or statements. Use return for statements.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    tool('browser_eval', ({ script }) =>
+      withLock(async () => {
+        const page = await ensurePage();
+        const code = script.trim();
+
+        let fn;
+        try {
+          fn = new Function(`return (async () => (${code}))();`);
+        } catch {
+          fn = new Function(`return (async () => { ${code} })();`);
+        }
+
+        const raw = await page.evaluate(fn);
+        let serialized;
+        try {
+          serialized = JSON.stringify(raw);
+        } catch {
+          serialized = JSON.stringify(String(raw));
+        }
+        if (serialized === undefined) serialized = 'null';
+        const truncated = serialized.length > 20000;
+
+        return json({
+          url: page.url(),
+          title: await page.title(),
+          truncated,
+          result: truncated ? `${serialized.slice(0, 20000)}...[truncated]` : serialized,
+        });
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_close',
     {
       title: 'Close automation browser',
