@@ -26,7 +26,7 @@ PC MCP lets an MCP client list and read files inside a sandbox folder on your PC
 - Windows 10 or 11
 - Node.js 20+
 - cloudflared (Cloudflare Tunnel)
-- Chrome for browser automation (optional)
+- Chrome for browser automation (optional; profile under %LOCALAPPDATA%\pc-mcp)
 - ripgrep for faster code_search (optional, there is a fallback)
 - Poppler for pdftotext (optional, for PDF text)
 - A Cloudflare account with a domain for a stable URL (optional)
