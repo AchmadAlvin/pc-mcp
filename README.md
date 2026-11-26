@@ -16,6 +16,8 @@ PC MCP lets an MCP client list and read files inside a sandbox folder on your PC
 | Code search | ripgrep search with globs, context, case and literal modes |
 | Shell | PowerShell with timeout and a catastrophic-command blocklist |
 | Git | status, diff, log, stage + commit (never push) |
+| Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
+| Documents | PDF text extraction and Windows OCR through shell_run |
 | Safety | sandbox paths, secret-file deny list, audit log, rate limit, pause switch |
 
 
@@ -26,7 +28,7 @@ PC MCP lets an MCP client list and read files inside a sandbox folder on your PC
 - Windows 10 or 11
 - Node.js 20+
 - cloudflared (Cloudflare Tunnel)
-- Chrome for browser automation (optional; profile under %LOCALAPPDATA%\pc-mcp)
+- Chrome for browser automation (optional)
 - ripgrep for faster code_search (optional, there is a fallback)
 - Poppler for pdftotext (optional, for PDF text)
 - A Cloudflare account with a domain for a stable URL (optional)
@@ -61,6 +63,19 @@ Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
 
 ---
 
+## Connect to Gemini Web
+
+1. Open https://gemini.google.com/customize/connectors.
+2. Choose Create custom app / Add custom connector.
+3. Paste the connector URL: https://YOUR-HOST/t/YOUR_TOKEN/mcp.
+4. Accept the consent prompt and save.
+5. On the first tool call Gemini may ask for permission.
+
+The connector URL contains the token. Treat it like a password for your PC.
+
+
+---
+
 ## Tools
 
 | Tool | Purpose |
@@ -91,6 +106,22 @@ Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
 | `fs_restore` | Restore a file from an fs_edit backup. |
 | `git_commit` | Stage and commit; never pushes. |
 | `shell_run` | Run PowerShell with a timeout and blocklist. |
+
+
+---
+
+### Browser
+
+| Tool | Purpose |
+| --- | --- |
+| `browser_open` | Open a URL, return title and text preview. |
+| `browser_snapshot` | Interactive elements with refs e1, e2, ... |
+| `browser_action` | Click, fill, press, select, hover, scroll by ref. |
+| `browser_text` | Visible page text. |
+| `browser_tabs` | List, open, select or close tabs. |
+| `browser_screenshot` | Save a PNG inside the sandbox. |
+| `browser_eval` | Run JavaScript in the page context. |
+| `browser_close` | Close the automation browser. |
 
 
 ---
