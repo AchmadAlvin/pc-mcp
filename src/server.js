@@ -5,6 +5,7 @@ import express from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { config, mode, projectRoot } from './config.js';
 import { createMcpServer } from './mcp.js';
+import { closeBrowser } from './tools/browser.js';
 import { rateLimit, requestContext, auditSafe } from './safety.js';
 
 const tokenHash = crypto.createHash('sha256').update(config.token).digest();
@@ -223,7 +224,9 @@ process.on('unhandledRejection', (reason) => {
 function shutdown(signal) {
   console.log(`[pc-mcp] ${signal} received, shutting down`);
   setTimeout(() => process.exit(0), 5000).unref();
-  httpServer.close(() => process.exit(0));
+  closeBrowser().finally(() => {
+    httpServer.close(() => process.exit(0));
+  });
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'));
