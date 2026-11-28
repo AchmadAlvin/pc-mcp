@@ -1,9 +1,9 @@
 {
   "name": "pc-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "MCP server that gives a cloud AI agent controlled access to a Windows PC.",
+  "description": "MCP server that gives a cloud AI agent controlled access to a Windows PC: files, PowerShell, git, browser automation, PDF text and OCR, reachable through a Cloudflare tunnel.",
   "engines": {
     "node": ">=20"
   },
@@ -28,6 +28,7 @@
     "windows",
     "gemini",
     "cloudflare-tunnel",
+    "browser-automation",
     "powershell"
   ]
 }

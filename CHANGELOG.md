@@ -2,6 +2,21 @@
 
 All notable changes to PC MCP are documented here.
 
+## 0.4.0 - 2026-11-28
+
+### Added
+
+- Browser automation: `browser_open`, `browser_snapshot`, `browser_action`,
+  `browser_text`, `browser_tabs`, `browser_screenshot`, `browser_eval`, `browser_close`.
+- Separate persistent Chrome profile, headed by default.
+- Browser smoke test and deterministic fixture page.
+- `browser` section in the capability manifest.
+
+### Changed
+
+- `playwright-core` uses the installed Chrome instead of downloading Chromium.
+- Shutdown now closes the automation browser cleanly.
+
 ## 0.3.0 - 2026-11-12
 
 ### Added
@@ -15,7 +30,6 @@ All notable changes to PC MCP are documented here.
 - PDF text wrapper with scan detection, and Windows OCR wrapper.
 - Anti-hallucination instructions sent with every MCP session.
 
-
 ## 0.2.0 - 2026-10-24
 
 ### Added
@@ -24,7 +38,6 @@ All notable changes to PC MCP are documented here.
 - `shell_run` with timeout and a catastrophic-command blocklist.
 - Audit log, rate limiting, pause switch and secret-file deny list.
 - Write/shell feature flags.
-
 
 ## 0.1.0 - 2026-10-05
 

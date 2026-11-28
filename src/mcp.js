@@ -57,7 +57,7 @@ function buildInstructions() {
 
 export function createMcpServer() {
   const server = new McpServer(
-    { name: 'pc-mcp', version: '0.3.0' },
+    { name: 'pc-mcp', version: '0.4.0' },
     {
       capabilities: { tools: {} },
       instructions: buildInstructions(),
