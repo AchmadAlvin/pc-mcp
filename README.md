@@ -208,6 +208,7 @@ The script creates the tunnel if needed, routes DNS and writes .cloudflared/conf
 | shell_run timed out | Increase timeout_ms or MCP_SHELL_TIMEOUT_MS. |
 | fs_edit says matches N times | Add surrounding context. |
 | PDF text is empty | Likely a scanned PDF; render pages and run OCR. |
+| Browser tool missing | Set MCP_ENABLE_BROWSER=1 and restart. |
 
 
 ---
