@@ -279,6 +279,7 @@ try {
     }
   } else {
     $namedLog = Join-Path $logDir 'named-tunnel.err.log'
+    Remove-Item $namedLog -Force -ErrorAction SilentlyContinue
     $tunnel = Start-Process -FilePath $cloudflared `
       -ArgumentList @('--config', "`"$configPath`"", 'tunnel', '--no-autoupdate', 'run', $TunnelName) `
       -WorkingDirectory $root `
