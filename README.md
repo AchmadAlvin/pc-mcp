@@ -213,6 +213,14 @@ The script creates the tunnel if needed, routes DNS and writes .cloudflared/conf
 
 ---
 
+## Project layout
+
+```
+src/       server, config, safety, tools
+scripts/   setup, launcher, tests, PDF and OCR
+workspace/ default sandbox root
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
