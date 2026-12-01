@@ -9,5 +9,7 @@ PAUSE
 .cloudflared/config.yml
 .tunnel/
 coverage/
+dist/
+build/
 .DS_Store
 Thumbs.db
