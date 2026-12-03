@@ -122,6 +122,21 @@ check('browser_screenshot writes file', shot.ok && (shotJson?.bytes ?? 0) > 0, s
 const stat = await call('fs_stat', { path: '.browser-test/shot.png' });
 check('screenshot exists in sandbox', stat.ok, stat.text);
 
+const newTab = await call('browser_tabs', { action: 'new', url: fixture });
+const newJson = parse(newTab.text);
+check('browser_tabs opens tab', newTab.ok && (newJson?.tabs ?? []).length >= 2, newTab.text);
+
+const tabList = await call('browser_tabs', { action: 'list' });
+const tabJson = parse(tabList.text);
+check('browser_tabs lists tabs', tabList.ok && (tabJson?.tabs ?? []).length >= 2, tabList.text);
+
+const selected = await call('browser_tabs', { action: 'select', index: 0 });
+check('browser_tabs selects tab', selected.ok, selected.text);
+
+const closedTab = await call('browser_tabs', { action: 'close', index: 1 });
+check('browser_tabs closes tab', closedTab.ok, closedTab.text);
+
+const badRef = await call('browser_action', { action: 'click', ref: 'e999' });
 check('browser_action rejects stale ref', !badRef.ok && /snapshot/i.test(badRef.text), badRef.text);
 
 const blocked = await call('browser_open', { url: 'chrome://settings' });
