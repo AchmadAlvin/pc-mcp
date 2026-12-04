@@ -271,7 +271,7 @@ try {
       Write-Step "tunnel ready (PID $($tunnel.Id))"
       Write-Host ''
       Write-Host "  Public URL: $quickUrl" -ForegroundColor Green
-      Write-Host "  Connector : $quickUrl/t/<MCP_TOKEN>/mcp" -ForegroundColor Green
+      Write-Host "  Connector : $quickUrl/t/$token/mcp" -ForegroundColor Green
       Write-Host '  This URL changes every time the tunnel restarts.' -ForegroundColor Yellow
       Write-Host '  Use MCP_TUNNEL_MODE=named for a stable hostname.' -ForegroundColor Yellow
     } else {
@@ -309,6 +309,7 @@ try {
       try {
         $edge = Invoke-RestMethod "https://$publicHost/healthz" -TimeoutSec 10
         Write-Step "domain live: https://$publicHost/healthz (mode: $($edge.mode))"
+        Write-Host "  Connector : https://$publicHost/t/$token/mcp" -ForegroundColor Green
       } catch {
         Write-Step 'domain did not respond yet; wait a moment or check the tunnel/DNS.'
       }
