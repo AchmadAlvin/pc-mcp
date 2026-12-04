@@ -48,7 +48,11 @@ if (-not $cloudflared) {
   throw 'cloudflared was not found. Install it first: winget install Cloudflare.cloudflared'
 }
 
-$list = & $cloudflared tunnel list --output json 2>$null | ConvertFrom-Json
+$listJson = & $cloudflared tunnel list --output json 2>$null
+if ($LASTEXITCODE -ne 0) {
+  throw "Could not list tunnels. Run 'cloudflared tunnel login' first, then retry."
+}
+$list = $listJson | ConvertFrom-Json
 $tunnel = $list | Where-Object { $_.name -eq $TunnelName } | Select-Object -First 1
 
 if (-not $tunnel) {
@@ -57,7 +61,11 @@ if (-not $tunnel) {
   if ($LASTEXITCODE -ne 0) {
     throw "Could not create tunnel. Run 'cloudflared tunnel login' first, then retry."
   }
-  $list = & $cloudflared tunnel list --output json 2>$null | ConvertFrom-Json
+  $listJson = & $cloudflared tunnel list --output json 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    throw "Could not list tunnels after creating '$TunnelName'."
+  }
+  $list = $listJson | ConvertFrom-Json
   $tunnel = $list | Where-Object { $_.name -eq $TunnelName } | Select-Object -First 1
 }
 
