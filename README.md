@@ -65,7 +65,7 @@ winget install BurntSushi.ripgrep.MSVC
 ## Quick start
 
 ```powershell
-git clone https://github.com/YOUR-NAME/pc-mcp.git
+git clone https://github.com/AchmadAlvin/pc-mcp.git
 cd pc-mcp
 npm install
 
