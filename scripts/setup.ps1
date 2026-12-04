@@ -8,6 +8,10 @@ param(
   [switch]$EnableWrite,
   [switch]$EnableShell,
   [switch]$EnableBrowser,
+  [switch]$DisableWrite,
+  [switch]$DisableShell,
+  [switch]$DisableBrowser,
+  [switch]$Update,
   [switch]$Force
 )
 
@@ -16,8 +20,85 @@ $repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $repo
 
 $envPath = Join-Path $repo '.env'
-if ((Test-Path $envPath) -and -not $Force) {
-  throw ".env already exists. Use -Force to overwrite it."
+$envExists = Test-Path $envPath
+
+if ($Update -and $Force) {
+  throw 'Use either -Update or -Force, not both.'
+}
+if (($EnableWrite -and $DisableWrite) -or ($EnableShell -and $DisableShell) -or ($EnableBrowser -and $DisableBrowser)) {
+  throw 'Do not pass both the enable and disable switch for the same feature.'
+}
+if ($envExists -and -not $Update -and -not $Force) {
+  throw '.env already exists. Use -Update to change settings (keeps MCP_TOKEN) or -Force to reset it.'
+}
+
+function Read-EnvMap([string]$Path) {
+  $map = @{}
+  if (-not (Test-Path $Path)) { return $map }
+  foreach ($line in Get-Content $Path) {
+    if ($line -match '^\s*([A-Za-z0-9_]+)\s*=\s*(.*)$') {
+      $map[$Matches[1]] = $Matches[2].Trim().Trim('"').Trim("'")
+    }
+  }
+  return $map
+}
+
+function Write-EnvMap([string]$Path, [hashtable]$Values) {
+  $lines = @()
+  if (Test-Path $Path) { $lines = @(Get-Content $Path) }
+  $seen = @{}
+  $out = @()
+  foreach ($line in $lines) {
+    if ($line -match '^\s*([A-Za-z0-9_]+)\s*=') {
+      $key = $Matches[1]
+      if ($Values.ContainsKey($key)) {
+        $seen[$key] = $true
+        $out += "$key=$($Values[$key])"
+      } else {
+        $out += $line
+      }
+    } else {
+      $out += $line
+    }
+  }
+  foreach ($key in $Values.Keys) {
+    if (-not $seen.ContainsKey($key)) { $out += "$key=$($Values[$key])" }
+  }
+  [System.IO.File]::WriteAllText($Path, (($out -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+$existing = @{}
+if ($envExists) { $existing = Read-EnvMap $envPath }
+
+if ($Update -and $envExists) {
+  if (-not $existing.ContainsKey('MCP_TOKEN') -or -not $existing['MCP_TOKEN']) {
+    throw 'Existing .env has no MCP_TOKEN. Use -Force to create a new token, or fix .env manually.'
+  }
+  if (-not $Root) { $Root = $existing['MCP_ROOT'] }
+  if (-not $PSBoundParameters.ContainsKey('TunnelMode') -and $existing['MCP_TUNNEL_MODE']) {
+    $TunnelMode = $existing['MCP_TUNNEL_MODE']
+  }
+  if (-not $PSBoundParameters.ContainsKey('TunnelName') -and $existing['TUNNEL_NAME']) {
+    $TunnelName = $existing['TUNNEL_NAME']
+  }
+  if (-not $PSBoundParameters.ContainsKey('PublicHost') -and $existing.ContainsKey('PUBLIC_HOST')) {
+    $PublicHost = $existing['PUBLIC_HOST']
+  }
+  if ($DisableWrite) {
+    $EnableWrite = $false
+  } elseif (-not $PSBoundParameters.ContainsKey('EnableWrite')) {
+    $EnableWrite = ($existing['MCP_ENABLE_WRITE'] -eq '1')
+  }
+  if ($DisableShell) {
+    $EnableShell = $false
+  } elseif (-not $PSBoundParameters.ContainsKey('EnableShell')) {
+    $EnableShell = ($existing['MCP_ENABLE_SHELL'] -eq '1')
+  }
+  if ($DisableBrowser) {
+    $EnableBrowser = $false
+  } elseif (-not $PSBoundParameters.ContainsKey('EnableBrowser')) {
+    $EnableBrowser = ($existing['MCP_ENABLE_BROWSER'] -eq '1')
+  }
 }
 
 if (-not $Root) {
@@ -27,13 +108,24 @@ $Root = [System.IO.Path]::GetFullPath($Root)
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $repo 'logs') | Out-Null
 
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$bytes = New-Object byte[] 32
-$rng.GetBytes($bytes)
-$rng.Dispose()
-$token = [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
-
+if ($PSBoundParameters.ContainsKey('TunnelMode') -and $TunnelMode -eq 'quick') {
+  $PublicHost = ''
+}
 if ($PublicHost) { $TunnelMode = 'named' }
+if ($TunnelMode -eq 'named' -and -not $PublicHost) {
+  throw 'A named tunnel needs -PublicHost, for example -PublicHost mcp.example.com.'
+}
+
+if ($envExists -and -not $Force -and $existing['MCP_TOKEN']) {
+  $token = $existing['MCP_TOKEN']
+} else {
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  $bytes = New-Object byte[] 32
+  $rng.GetBytes($bytes)
+  $rng.Dispose()
+  $token = [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
+}
+
 $write = if ($EnableWrite) { '1' } else { '0' }
 $shell = if ($EnableShell) { '1' } else { '0' }
 $browser = if ($EnableBrowser) { '1' } else { '0' }
@@ -58,7 +150,38 @@ CLOUDFLARE_EDGE_TOKEN=
 CLOUDFLARE_ZONE_ID=
 "@
 
-[System.IO.File]::WriteAllText($envPath, $content, (New-Object System.Text.UTF8Encoding($false)))
+if ($Update -and $envExists) {
+  $hostValue = if ($existing['HOST']) { $existing['HOST'] } else { '127.0.0.1' }
+  $portValue = if ($existing['PORT']) { $existing['PORT'] } else { '8787' }
+  $shellTimeout = if ($existing['MCP_SHELL_TIMEOUT_MS']) { $existing['MCP_SHELL_TIMEOUT_MS'] } else { '60000' }
+  $browserTimeout = if ($existing['MCP_BROWSER_TIMEOUT_MS']) { $existing['MCP_BROWSER_TIMEOUT_MS'] } else { '30000' }
+  $browserHeadless = if ($existing['MCP_BROWSER_HEADLESS']) { $existing['MCP_BROWSER_HEADLESS'] } else { '0' }
+  $rateLimit = if ($existing['RATE_LIMIT_PER_MINUTE']) { $existing['RATE_LIMIT_PER_MINUTE'] } else { '120' }
+  $edgeToken = if ($existing['CLOUDFLARE_EDGE_TOKEN']) { $existing['CLOUDFLARE_EDGE_TOKEN'] } else { '' }
+  $zoneId = if ($existing['CLOUDFLARE_ZONE_ID']) { $existing['CLOUDFLARE_ZONE_ID'] } else { '' }
+
+  $values = @{
+    MCP_TOKEN = $token
+    HOST = $hostValue
+    PORT = $portValue
+    MCP_ROOT = $Root.Replace('\', '/')
+    MCP_ENABLE_WRITE = $write
+    MCP_ENABLE_SHELL = $shell
+    MCP_ENABLE_BROWSER = $browser
+    MCP_SHELL_TIMEOUT_MS = $shellTimeout
+    MCP_BROWSER_TIMEOUT_MS = $browserTimeout
+    MCP_BROWSER_HEADLESS = $browserHeadless
+    RATE_LIMIT_PER_MINUTE = $rateLimit
+    MCP_TUNNEL_MODE = $TunnelMode
+    TUNNEL_NAME = $TunnelName
+    PUBLIC_HOST = $PublicHost
+    CLOUDFLARE_EDGE_TOKEN = $edgeToken
+    CLOUDFLARE_ZONE_ID = $zoneId
+  }
+  Write-EnvMap $envPath $values
+} else {
+  [System.IO.File]::WriteAllText($envPath, $content, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 Write-Host ''
 Write-Host 'PC MCP setup complete.' -ForegroundColor Green
@@ -66,6 +189,9 @@ Write-Host "  config : $envPath"
 Write-Host "  sandbox: $Root"
 Write-Host "  write  : $write  shell: $shell  browser: $browser"
 Write-Host "  tunnel : $TunnelMode ($TunnelName)"
+if ($Update -and $envExists) {
+  Write-Host '  updated: the existing MCP_TOKEN was kept' -ForegroundColor Yellow
+}
 Write-Host ''
 Write-Host 'Next steps:'
 Write-Host '  npm install'

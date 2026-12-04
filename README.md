@@ -7,15 +7,9 @@ MCP client read and edit files, run PowerShell, use git, drive a separate Chrome
 extract text from PDFs or screenshots. It runs on your machine and is exposed through a
 Cloudflare Tunnel, so the AI never needs your router opened or your PC on a public IP.
 
-```
-AI client (cloud)
-      │  HTTPS + secret token
-      ▼
-Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
-                                             │
-                                             ▼
-                                  your sandbox folder
-```
+<p align="center">
+  <img src="docs/architecture.png" alt="An AI client connects through a Cloudflare Tunnel to the PC MCP server on Windows, which exposes files, PowerShell, apps, browser and document tools." width="100%">
+</p>
 
 > **Read this first:** `shell_run` is **not** sandboxed. It runs PowerShell with your Windows
 > user rights. Anyone with the connector URL can do what you can do. Keep the token secret,
@@ -44,6 +38,8 @@ it instead of guessing, and to quote real paths, exit codes and hashes when clai
 ## Requirements
 
 - **Windows 10 or 11**
+- **PowerShell 5.1+**
+- **Git**
 - **Node.js 20+**
 - **cloudflared** (Cloudflare Tunnel)
 - **Chrome** for browser automation (optional)
@@ -55,6 +51,7 @@ it instead of guessing, and to quote real paths, exit codes and hashes when clai
 Install the basics with winget:
 
 ```powershell
+winget install Git.Git
 winget install OpenJS.NodeJS.LTS
 winget install Cloudflare.cloudflared
 winget install BurntSushi.ripgrep.MSVC
@@ -65,7 +62,7 @@ winget install BurntSushi.ripgrep.MSVC
 ## Quick start
 
 ```powershell
-git clone https://github.com/YOUR-NAME/pc-mcp.git
+git clone https://github.com/AchmadAlvin/pc-mcp.git
 cd pc-mcp
 npm install
 
@@ -92,48 +89,145 @@ so it is fine for a test but annoying for daily use. For a permanent hostname, s
 The launcher window must stay open. Closing it or pressing `Ctrl+C` stops both the server and
 the tunnel.
 
+Prefer to let an agent do this? Use the one-prompt setup below. It also handles an existing
+clone and preserves the token when the configuration changes.
+
 ---
 
-## Let an AI agent set it up
+## Set it up with an AI agent (recommended)
 
-Copy the prompt below into the AI agent that has access to this PC (Claude Code, Codex, Gemini
-CLI, Cursor, etc.). Fill in the angle-bracket values first.
+The quickest path is to let an agent do the whole setup. Copy the entire block below into an
+agent that can run PowerShell on this PC (Claude Code, Codex, Gemini CLI, Cursor, etc.).
+
+The defaults work without editing: PC MCP is installed in
+`%USERPROFILE%\Documents\pc-mcp`, the folder exposed to the AI is
+`%USERPROFILE%\Documents\Projects`, a temporary quick tunnel is used, and write, shell and
+browser tools stay disabled. Edit the settings block if you want a different folder, a stable
+hostname, or more capabilities.
 
 ```text
-You are setting up the PC MCP repository on my Windows machine.
+You are the setup agent for PC MCP on this Windows PC. Work autonomously from a fresh machine
+or an existing checkout until the connector URL is working. Stop only when a step needs my
+password, UAC, Cloudflare login, or a decision I must make.
 
-Context:
-- Repository folder: <absolute path to this repo>
-- Folder I want to expose to the AI: <absolute path, for example C:\Users\Me\Documents\Projects>
-- Public hostname: <mcp.example.com, or "none" if I only want a quick tunnel>
-- Enable write tools: <yes/no>
-- Enable PowerShell: <yes/no>
-- Enable browser automation: <yes/no>
+SETUP SETTINGS
+- Install folder: %USERPROFILE%\Documents\pc-mcp
+- Folder to expose to the AI: %USERPROFILE%\Documents\Projects
+- Public hostname: none
+- Enable write tools: no
+- Enable PowerShell: no
+- Enable browser automation: no
 
-Tasks:
-1. Check that Node.js is version 20 or newer, and that npm, cloudflared, git, rg and
-   pdftotext are available. Tell me exactly what is missing. Only install missing tools
-   after asking me.
-2. Run: npm install
-3. Run: powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Root "<folder>" plus
-   -EnableWrite, -EnableShell and/or -EnableBrowser only for the features I said yes to.
-   If .env already exists, ask before overwriting it.
-4. If I gave a hostname, run:
-   powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname "<hostname>"
-   and check that .cloudflared\config.yml exists.
-5. Start the server. Run .\PC MCP.bat if I can keep a window open, otherwise run
-   .\start.ps1 and start cloudflared separately. Verify http://127.0.0.1:8787/healthz.
-6. Run the smoke tests and show me the real output:
-   npm run test:client
-   npm run test:rw
-   npm run test:browser   (only if browser automation is enabled)
-7. Print the final connector URL: https://<hostname>/t/<MCP_TOKEN>/mcp
+If a value is still a placeholder (contains < or >), ask me for it once at the start, then
+continue without asking again. Expand %USERPROFILE% with $env:USERPROFILE before using a path.
+INSTALL_DIR is the install folder above, EXPOSE_DIR is the folder to expose, and PUBLIC_URL is
+the quick-tunnel URL or https://<PUBLIC_HOST>.
 
-Rules:
-- Never invent command output. If a command fails, show the error and stop.
-- Do not enable write, shell or browser unless I explicitly said yes.
-- Do not commit, print or upload .env, tokens, tunnel credentials or browser profiles.
-- Do not weaken the secret-file deny list or the path sandbox.
+PHASE 1 - CHECK THE MACHINE
+- Confirm Windows 10/11 and PowerShell 5.1 or newer.
+- Check git, node (20+), npm, cloudflared, rg, pdftotext, and Chrome.
+- Required: git, Node 20+, cloudflared.
+- Recommended: ripgrep (rg). Install it if missing.
+- Chrome is required only when browser automation is enabled.
+- pdftotext is optional; if it is missing, PDF text extraction is unavailable but setup can
+  continue.
+- Install missing required tools with winget and accept the agreements:
+    winget install --id Git.Git -e --accept-source-agreements --accept-package-agreements
+    winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
+    winget install --id Cloudflare.cloudflared -e --accept-source-agreements --accept-package-agreements
+    winget install --id BurntSushi.ripgrep.MSVC -e --accept-source-agreements --accept-package-agreements
+- If browser automation is enabled and Chrome is missing, install Google.Chrome with winget.
+- If a newly installed tool is not on PATH yet, start a new PowerShell process or use its full
+  path, then re-check. cloudflared may also live at C:\Program Files (x86)\cloudflared.
+- If winget needs UAC/admin or a reboot, tell me exactly what to do and wait.
+- Re-check every version after installing. Do not continue with an old Node version.
+
+PHASE 2 - GET THE REPOSITORY
+- If INSTALL_DIR does not exist, clone it:
+    git clone https://github.com/AchmadAlvin/pc-mcp.git "<INSTALL_DIR>"
+- If INSTALL_DIR exists and is empty, clone into it.
+- If INSTALL_DIR exists and is a Git repository:
+    cd "<INSTALL_DIR>"
+    git remote get-url origin
+  - If origin does not contain AchmadAlvin/pc-mcp, stop and ask for another folder.
+  - Run git fetch origin, then git status --porcelain.
+  - If clean, run git pull --ff-only.
+  - If dirty, stop and show git status. Do not reset, clean, stash or discard my work.
+- If INSTALL_DIR exists but is not this repository, stop and ask for another folder.
+- Never clone into a non-empty folder.
+
+PHASE 3 - INSTALL DEPENDENCIES
+- cd "<INSTALL_DIR>"
+- If package-lock.json exists, run npm ci. Otherwise run npm install.
+- Stop on errors and show the real output.
+
+PHASE 4 - CONFIGURE .ENV
+- Build one command from the settings:
+    powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 `
+      -Root "<EXPOSE_DIR>" `
+      -TunnelMode quick `
+      -TunnelName pc-mcp `
+      -DisableWrite -DisableShell -DisableBrowser
+- Use -TunnelMode named and -PublicHost "<PUBLIC_HOST>" only when a hostname was given.
+- When switching back to quick, pass -PublicHost "" so the old hostname is cleared.
+- Add -Update when .env already exists. This keeps the existing MCP_TOKEN and unrelated keys
+  such as CLOUDFLARE_EDGE_TOKEN and CLOUDFLARE_ZONE_ID.
+- Do not use -Force unless I explicitly ask to reset the token.
+- For every capability pass either the enable or the disable switch:
+  -EnableWrite or -DisableWrite, -EnableShell or -DisableShell,
+  -EnableBrowser or -DisableBrowser. This way an update cannot leave an old capability on.
+- Report the sandbox root and mode. Print the token only inside the final connector URL.
+
+PHASE 5 - TUNNEL
+- If PUBLIC_HOST is none:
+  Set MCP_TUNNEL_MODE=quick. No Cloudflare login is needed.
+- Otherwise:
+  Set MCP_TUNNEL_MODE=named.
+  If .cloudflared\config.yml is missing, or the Cloudflare certificate is missing, run:
+    cloudflared tunnel login
+  If a browser opens, ask me to finish the login, then continue.
+  Run:
+    powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 `
+      -Hostname "<PUBLIC_HOST>" -TunnelName pc-mcp
+  Confirm .cloudflared\config.yml exists before starting.
+
+PHASE 6 - START AND VERIFY
+- Start the supervisor without blocking this session:
+    Start-Process powershell.exe -WorkingDirectory "<INSTALL_DIR>" `
+      -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','scripts\run-all.ps1'
+- Wait up to 60 seconds, then check:
+    http://127.0.0.1:8787/healthz returns ok
+  - Quick tunnel: read logs\quick-tunnel.err.log and extract the first
+    https://<random>.trycloudflare.com URL.
+  - Named tunnel: check https://<PUBLIC_HOST>/healthz.
+- Run npm run test:client and show the real result. Do not run test:rw or test:browser unless
+  I asked for them.
+- If startup fails, read logs\server.err.log and the tunnel log, show the error, and stop.
+
+PHASE 7 - REPORT
+Print exactly:
+- install folder
+- exposed folder
+- enabled capabilities
+- mode (read-only, read-write, or read-write + shell)
+- connector URL: <PUBLIC_URL>/t/<MCP_TOKEN>/mcp
+- stop command: powershell -ExecutionPolicy Bypass -File scripts\stop.ps1 -Hard
+- pause command: powershell -ExecutionPolicy Bypass -File scripts\stop.ps1
+- restart command: .\PC MCP.bat
+- log folder: <INSTALL_DIR>\logs
+
+Then tell me to open https://gemini.google.com/customize/connectors, create a custom
+connector, paste the connector URL, accept consent, and start a new chat.
+
+RULES
+- Do not stop after installing dependencies. Keep going until the connector URL works.
+- Never invent command output. Quote the real output, exit codes and errors.
+- Never enable a capability I did not approve.
+- Never commit, upload or write secrets to disk outside .env. The connector URL contains the
+  token; print it once in the final report and nowhere else.
+- Do not weaken the path sandbox or the secret-file deny list.
+- If a command fails, show the exact command and error. Retry at most once if the failure is
+  clearly transient.
 ```
 
 ---
@@ -200,6 +294,11 @@ Make sure the DNS record is **proxied** (orange cloud) in Cloudflare.
 ## Configuration
 
 Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
+
+To change an existing `.env` without rotating the token, run `scripts\setup.ps1 -Update` with
+the new settings. Use `-EnableWrite`, `-EnableShell` and `-EnableBrowser` to turn features on,
+or `-DisableWrite`, `-DisableShell` and `-DisableBrowser` to turn them off. `-Force` creates a
+new token and invalidates the old connector URL.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -373,6 +472,8 @@ npm run test:client
 
 ```
 PC MCP.bat                 one-click launcher
+docs/
+  architecture.png         architecture diagram used in this README
 src/
   config.js                env, sandbox root, limits, feature flags
   server.js                Express, auth, rate limit, logging, health, pause
@@ -387,7 +488,7 @@ src/
   tools/git.js             status/diff/log/commit
   tools/browser.js         browser automation
 scripts/
-  setup.ps1                create .env and generate a token
+  setup.ps1                create or update .env and generate a token
   setup-tunnel.ps1         create/route a Cloudflare named tunnel
   run-all.ps1              supervisor: server + tunnel, kill-on-close
   status.ps1               server, process, tunnel, DNS, audit

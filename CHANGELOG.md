@@ -2,6 +2,13 @@
 
 All notable changes to PC MCP are documented here.
 
+## Unreleased
+
+### Added
+
+- `scripts/setup.ps1 -Update` to change settings while keeping the existing `MCP_TOKEN`.
+- Architecture diagram and a one-prompt agent setup guide in the README.
+
 ## 0.4.0 - 2026-11-28
 
 ### Added
