@@ -278,11 +278,13 @@ try {
       Write-Step "tunnel is running (PID $($tunnel.Id)) but no public URL was found yet; check logs\quick-tunnel.err.log"
     }
   } else {
+    $namedLog = Join-Path $logDir 'named-tunnel.err.log'
+    Remove-Item $namedLog -Force -ErrorAction SilentlyContinue
     $tunnel = Start-Process -FilePath $cloudflared `
       -ArgumentList @('--config', "`"$configPath`"", 'tunnel', '--no-autoupdate', 'run', $TunnelName) `
       -WorkingDirectory $root `
       -RedirectStandardOutput (Join-Path $logDir 'named-tunnel.out.log') `
-      -RedirectStandardError (Join-Path $logDir 'named-tunnel.err.log') `
+      -RedirectStandardError $namedLog `
       -WindowStyle Hidden -PassThru
     try { [PcMcpJob]::Add($job, $tunnel) } catch { Write-Warning "Could not add tunnel to job: $($_.Exception.Message)" }
 
@@ -290,7 +292,7 @@ try {
     $tunnelOk = $false
     while ((Get-Date) -lt $tunnelDeadline) {
       if ($tunnel.HasExited) { throw 'Named tunnel exited during startup. Check logs\named-tunnel.err.log' }
-      if (Select-String -Path (Join-Path $logDir 'named-tunnel.err.log') -Pattern 'Registered tunnel connection' -Quiet -ErrorAction SilentlyContinue) {
+      if (Select-String -Path $namedLog -Pattern 'Registered tunnel connection' -Quiet -ErrorAction SilentlyContinue) {
         $tunnelOk = $true
         break
       }
