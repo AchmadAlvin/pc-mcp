@@ -2,6 +2,28 @@
 
 All notable changes to PC MCP are documented here.
 
+## 0.5.1 - 2026-12-12
+
+### Added
+
+- `scripts/update.ps1`: safe update path. Check-only by default, `-Apply` stops the watchdog
+  first, pulls with `--ff-only`, runs `npm ci` and `test:v05`, restarts server → tunnel →
+  watchdog, verifies local and public `/healthz`, and rolls back on failure. `.env` is never
+  written.
+- `scripts/rollback.ps1`: return to the commit saved in `logs/update-last-good.txt`, or to an
+  explicit `-Commit`, with the same stop/test/restart sequence.
+- `logs/update.log` records every check, apply and rollback.
+- `scripts/run-tunnel.ps1`: hidden wrapper so the tunnel Scheduled Task no longer needs a visible
+  `cloudflared` console window.
+- `MIGRATION.md`: honest 0.4 → 0.5 diff (what improves, what is lost, how to move an existing
+  install without touching `.env`).
+
+### Changed
+
+- `scripts/install-autostart.ps1` registers the tunnel task against `run-tunnel.ps1`.
+- README: new "Updating safely" section, corrected project layout (stale
+  `new-agent-token.js` entry removed, `show-endpoints.ps1` and `check-cloudflare.ps1` listed).
+
 ## 0.5.0 - 2026-12-12
 
 ### Added

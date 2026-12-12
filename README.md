@@ -251,6 +251,57 @@ Logs: `logs\watchdog.log`, tunnel output in `logs\watchdog-tunnel.*.log`.
 Disable with `Disable-ScheduledTask -TaskName 'PC MCP Watchdog'`, remove with
 `scripts\uninstall-watchdog.ps1`.
 
+### Updating safely
+
+Updates are **pull-based and manual**. Nothing is downloaded and applied on its own, because
+this server can run PowerShell: an automatic update would turn a compromised repository into
+a compromised PC.
+
+Check for a new version (read-only, changes nothing):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\update.ps1
+```
+
+Install it when the PC is idle:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\update.ps1 -Apply
+```
+
+`-Apply` runs a fixed sequence:
+
+1. refuses to start when the working tree is dirty,
+2. saves the current commit to `logs\update-last-good.txt`,
+3. **stops the watchdog first**, then the server and the tunnel,
+4. `git pull --ff-only origin main` and `npm ci` (the lockfile is authoritative),
+5. `npm run test:v05`,
+6. restarts server → tunnel → watchdog and waits for `/healthz` locally and publicly,
+7. on any failure: checks out the saved commit, reinstalls and restarts it.
+
+`.env` is never read for writing and never overwritten.
+
+Roll back on demand:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\rollback.ps1
+powershell -ExecutionPolicy Bypass -File scripts\rollback.ps1 -Commit <sha-or-tag>
+```
+
+Rollback leaves a detached HEAD; run `git switch main` when you want to retry. Expect
+30–90 seconds of downtime, mostly `npm ci` and tunnel registration. History of every run:
+`logs\update.log`.
+
+Rules that keep this safe:
+
+- `main` is the stable branch; features land in their own branch first.
+- Release with a tag and a `CHANGELOG.md` entry, not just a commit.
+- Never force-push `main`; it breaks every clone and this update path.
+- Dependencies move with `npm ci`, so commit `package-lock.json` with every change.
+
+Coming from a 0.4 swarm install? See [MIGRATION.md](MIGRATION.md) for the feature diff and the
+step-by-step move, including which `.env` keys become a mode preset.
+
 ---
 
 ## Configuration
@@ -458,6 +509,11 @@ scripts/
   install-watchdog.ps1     auto-restart watchdog Scheduled Task
   uninstall-watchdog.ps1   remove the watchdog
   watchdog.ps1             keeps server + tunnel alive, public health check
+  run-tunnel.ps1           hidden wrapper that runs cloudflared for the tunnel task
+  update.ps1               check-only by default; -Apply pulls, tests, restarts, rolls back
+  rollback.ps1             return to the last good commit saved by update.ps1
+  show-endpoints.ps1       print the connector URLs and current state
+  check-cloudflare.ps1     verify DNS, tunnel and edge configuration
   edge-setup.mjs           optional Cloudflare WAF/rate-limit rules
   pdf-text.ps1             PDF text + scan detection
   ocr.ps1                  Windows OCR
@@ -465,7 +521,6 @@ scripts/
   smoke-rw.js              CRUD/edit/search/git/shell tests
   smoke-browser.js         browser automation tests
   smoke-v05.js             modes, handoff board, image result tests
-  new-agent-token.js       generate a worker token + register example
   browser-fixture.html     deterministic test page
 workspace/                 default sandbox root
 logs/                      audit, HTTP log, backups, process logs
