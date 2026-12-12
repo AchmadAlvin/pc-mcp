@@ -112,7 +112,7 @@ app.get('/healthz', (req, res) => {
   const paused = isPaused();
   res.status(paused ? 503 : 200).json({
     ok: !paused,
-    service: 'pc-mcp',
+    service: config.name,
     version,
     mode,
     paused,

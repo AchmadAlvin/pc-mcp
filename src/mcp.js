@@ -66,7 +66,7 @@ function buildInstructions() {
 
 export function createMcpServer() {
   const server = new McpServer(
-    { name: 'pc-mcp', version },
+    { name: config.name, version },
     {
       capabilities: { tools: {} },
       instructions: buildInstructions(),
@@ -102,6 +102,7 @@ export function createMcpServer() {
     tool('capabilities', async () =>
       ok(
         JSON.stringify({
+          name: config.name,
           version,
           mode,
           sandbox_root: config.root,

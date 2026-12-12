@@ -18,6 +18,7 @@ $port = Get-EnvValue 'PORT' '8787'
 $hostname = Get-EnvValue 'PUBLIC_HOST' ''
 $token = Get-EnvValue 'MCP_TOKEN' ''
 $mode = Get-EnvValue 'MCP_TUNNEL_MODE' 'quick'
+$name = Get-EnvValue 'MCP_NAME' 'Baton'
 
 if (-not $token) {
   Write-Host '.env has no MCP_TOKEN. Run scripts/setup.ps1 first.' -ForegroundColor Red
@@ -25,7 +26,7 @@ if (-not $token) {
 }
 
 Write-Host ''
-Write-Host 'PC MCP endpoints' -ForegroundColor Cyan
+Write-Host "$($name) endpoints" -ForegroundColor Cyan
 Write-Host "  tunnel mode : $mode"
 Write-Host "  local health: http://127.0.0.1:$port/healthz"
 Write-Host "  local MCP   : http://127.0.0.1:$port/t/$token/mcp"
@@ -36,8 +37,7 @@ if ($hostname) {
   Write-Host '  public MCP   : (PUBLIC_HOST is empty)' -ForegroundColor Yellow
 }
 Write-Host ''
-Write-Host 'Owner token = full access. Never give it to a worker AI.' -ForegroundColor Yellow
-Write-Host 'Worker tokens: node scripts/new-agent-token.js <agent-id>' -ForegroundColor DarkGray
+Write-Host 'One URL, one token. The same URL continues a task from any AI.' -ForegroundColor Yellow
 Write-Host ''
 
 Write-Host 'Health check' -ForegroundColor Cyan

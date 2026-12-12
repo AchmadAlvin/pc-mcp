@@ -201,9 +201,10 @@ Rules:
 
 1. Open <https://gemini.google.com/customize/connectors>.
 2. Choose **Create custom app / Add custom connector**.
-3. Paste the connector URL: `https://YOUR-HOST/t/YOUR_TOKEN/mcp`.
-4. Accept the consent prompt and save. No OAuth client ID or secret is needed.
-5. On the first write/tool call Gemini may ask for permission. Choose **Always allow** if you
+3. Name it **Baton** (the display name lives in the client; the server also reports `MCP_NAME`).
+4. Paste the connector URL: `https://YOUR-HOST/t/YOUR_TOKEN/mcp`.
+5. Accept the consent prompt and save. No OAuth client ID or secret is needed.
+6. On the first write/tool call Gemini may ask for permission. Choose **Always allow** if you
    trust the setup.
 
 The connector URL contains the token. Treat it like a password for your PC. If the token leaks,
@@ -333,6 +334,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MCP_TOKEN` | none | **Required.** At least 32 characters. Secret in the URL. |
+| `MCP_NAME` | `Baton` | Display name reported to MCP clients (`serverInfo.name`), `/healthz` and `capabilities`. |
 | `HOST` | `127.0.0.1` | Local bind address. Keep it on localhost. |
 | `PORT` | `8787` | Local HTTP port. |
 | `MCP_ROOT` | `./workspace` | Folder that `fs_*` tools may touch. |

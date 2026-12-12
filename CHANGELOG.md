@@ -6,6 +6,9 @@ All notable changes to PC MCP are documented here.
 
 ### Added
 
+- `MCP_NAME` (default `Baton`): the display name the server reports to MCP clients
+  (`serverInfo.name`), in `/healthz` and in `capabilities`. The connector URL and token are
+  unaffected.
 - `scripts/update.ps1`: safe update path. Check-only by default, `-Apply` stops the watchdog
   first, pulls with `--ff-only`, runs `npm ci` and `test:v05`, restarts server → tunnel →
   watchdog, verifies local and public `/healthz`, and rolls back on failure. `.env` is never

@@ -46,6 +46,7 @@ const effective = {
 };
 
 export const config = {
+  name: (process.env.MCP_NAME || 'Baton').trim() || 'Baton',
   host: process.env.HOST || '127.0.0.1',
   port: numberFromEnv('PORT', 8787),
   token: process.env.MCP_TOKEN || '',

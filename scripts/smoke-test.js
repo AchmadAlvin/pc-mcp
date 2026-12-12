@@ -51,7 +51,8 @@ const init = await rpc({
   },
 });
 
-assert(init.result?.serverInfo?.name === 'pc-mcp', 'initialize failed');
+const expectedName = (process.env.MCP_NAME || 'Baton').trim() || 'Baton';
+assert(init.result?.serverInfo?.name === expectedName, 'initialize failed');
 console.log('initialize ok:', JSON.stringify(init.result.serverInfo));
 
 const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
