@@ -13,9 +13,13 @@ function Get-EnvValue($name, $fallback) {
 
 $tunnelName = Get-EnvValue "TUNNEL_NAME" "pc-mcp"
 $startScript = Join-Path $root "start.ps1"
+$tunnelScript = Join-Path $root "scripts\run-tunnel.ps1"
 $cfConfig = Join-Path $root ".cloudflared\config.yml"
 if (-not (Test-Path $cfConfig)) {
   throw "Missing $cfConfig. Run scripts/setup-tunnel.ps1 first, or skip autostart and use PC MCP.bat."
+}
+if (-not (Test-Path $tunnelScript)) {
+  throw "Missing $tunnelScript"
 }
 
 $cloudflared = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
@@ -31,13 +35,14 @@ $serverAction = New-ScheduledTaskAction -Execute "powershell.exe" `
   -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$startScript`"" `
   -WorkingDirectory $root
 
-$tunnelAction = New-ScheduledTaskAction -Execute $cloudflared `
-  -Argument "--config `"$cfConfig`" tunnel --no-autoupdate run $tunnelName" `
+$tunnelAction = New-ScheduledTaskAction -Execute "powershell.exe" `
+  -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$tunnelScript`"" `
   -WorkingDirectory $root
 
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-  -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+  -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
+  -Hidden -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 
 foreach ($pair in @(
