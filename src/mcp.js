@@ -30,8 +30,8 @@ function buildInstructions() {
     `Mode: ${mode}. ${fsLine} ${secretsLine} Start with fs_list(".").`,
     'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Search inside one project folder, not ".".',
     config.writeEnabled
-      ? 'Handoff: when you start on a project folder, call project_open(path). After every finished sub-task call project_checkpoint, so another AI can continue if you stop (token limit, new chat or account).'
-      : 'Handoff: when you start on a project folder, call project_open(path) to see where the last AI stopped.',
+      ? 'Relay: when you start on a project folder, call project_open(path) first. After every finished sub-task call project_checkpoint with your agent name, so a different AI (any provider, a new chat, another account) can continue exactly where you stopped.'
+      : 'Relay: when you start on a project folder, call project_open(path) to see where the last AI stopped.',
     `Output is capped at ${config.maxOutputChars} characters per result; page with offset/limit.`,
   ];
 

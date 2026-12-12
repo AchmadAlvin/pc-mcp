@@ -33,7 +33,7 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
 | Shell | PowerShell with timeout and a catastrophic-command blocklist |
 | Git | status, diff, log, stage + commit (never push) |
 | Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
-| Handoff | project_open / project_checkpoint: continue another AI's work from .mymcp/ |
+| Relay | project_open / project_checkpoint: a different AI continues the task from .mymcp/ |
 | Screen | screen_capture as a downscaled JPEG image (unrestricted mode) |
 | Documents | PDF text extraction and Windows OCR through `shell_run` |
 | Safety | sandbox paths, secret-file deny list, audit log, rate limit, pause switch |
@@ -111,19 +111,41 @@ A single `MCP_ENABLE_*` / `MCP_ALLOW_*` switch in `.env` overrides the preset fo
 `shell_run` is never confined to the sandbox, so `standard` is about how much you trust the AI,
 not about isolation.
 
-## Handoff board
+## Handoff board (relay between AI clients)
 
-When an AI stops halfway (token limit, new chat, another account or another AI), the next one can
-continue from the project itself:
+The workflow this server is built for is a **relay**: one AI starts a task, stops (token limit,
+new chat, another account), and a *different* AI picks it up from the project itself. It is the
+same project, the same files and the same single token — there are no roles, no worker tokens and
+no swarm. The board carries the baton.
 
-- `project_open(path)` returns one compact answer: the handoff, the board, the recent log, the file
-  and command activity recorded after the last checkpoint (taken from the audit log) and the git state.
-- `project_checkpoint(path, summary, ...)` saves goal, status, next steps, blockers, decisions and a
-  task board after each finished sub-task.
+- `project_open(path)` is the first call for any AI touching the project. One compact answer:
+  the handoff, the board, the recent log, the file and command activity recorded after the last
+  checkpoint (taken from the audit log) and the git state.
+- `project_checkpoint(path, summary, agent, ...)` saves goal, status, next steps, blockers,
+  decisions and a task board after each finished sub-task. Pass `agent` so the next AI knows who
+  did what, for example `"gemini-web"` or `"claude-code"`.
+
+A typical relay:
+
+```text
+Gemini Web  -> project_open("X:/projects/app")
+            -> works, then project_checkpoint(summary="login page done",
+                                              next=["wire the reset form","add tests"],
+                                              agent="gemini-web")
+Claude      -> project_open("X:/projects/app")   # goal, next steps, last actions, git state
+            -> continues, then checkpoints again under its own name
+```
+
+Checkpoint after **every** finished sub-task, not only at the end: an AI can hit its context limit
+without warning, and the next one only sees what was written down.
 
 State lives in `<project>/.mymcp/` (`HANDOFF.md`, `board.md`, `log.md`, `state.json`). The folder is
 added to `.git/info/exclude`, a local file that is never committed or pushed, so the project's own
 repository and `.gitignore` stay untouched.
+
+Because the relay is driven by files on your PC, it works between providers — Gemini, Claude,
+ChatGPT, Cursor, a local model — as long as each one can reach this connector. Nothing about the
+previous AI's session has to still exist.
 
 ## Screenshots
 

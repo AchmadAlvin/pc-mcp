@@ -15,11 +15,14 @@ All notable changes to PC MCP are documented here.
 - `logs/update.log` records every check, apply and rollback.
 - `scripts/run-tunnel.ps1`: hidden wrapper so the tunnel Scheduled Task no longer needs a visible
   `cloudflared` console window.
-- `MIGRATION.md`: honest 0.4 → 0.5 diff (what improves, what is lost, how to move an existing
+- `MIGRATION.md`: honest 0.4 → 0.5 diff (what improves, what is gone, how to move an existing
   install without touching `.env`).
 
 ### Changed
 
+- The handoff board is documented as a **relay** between different AI providers: one token, one
+  AI at a time, state in `<project>/.mymcp/`. There are no worker roles, no swarm and nothing to
+  register. The session instructions now say so on every connection.
 - `scripts/install-autostart.ps1` registers the tunnel task against `run-tunnel.ps1`.
 - README: new "Updating safely" section, corrected project layout (stale
   `new-agent-token.js` entry removed, `show-endpoints.ps1` and `check-cloudflare.ps1` listed).
