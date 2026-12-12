@@ -10,6 +10,10 @@
 tunnel: YOUR-TUNNEL-UUID
 credentials-file: C:\Users\YourName\.cloudflared\YOUR-TUNNEL-UUID.json
 
+# Optional: force HTTP/2 over IPv4 when QUIC or IPv6 is unstable.
+# protocol: http2
+# edge-ip-version: "4"
+
 ingress:
   - hostname: mcp.example.com
     service: http://127.0.0.1:8787

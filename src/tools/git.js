@@ -158,6 +158,10 @@ export function registerGitTools(server) {
         await ensureRepo(target);
         const repoRel = toRelative(target);
 
+        if (config.swarmEnabled && paths.length === 0) {
+          throw new Error('Swarm mode requires explicit paths for git_commit; git add -A is disabled.');
+        }
+
         const stagePaths = [];
         for (const entry of paths) {
           const combined = path.isAbsolute(entry) ? entry : path.join(repoRel, entry);

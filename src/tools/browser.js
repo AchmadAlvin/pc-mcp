@@ -384,6 +384,45 @@ export function registerBrowserTools(server) {
   );
 
   server.registerTool(
+    'browser_screenshot_image',
+    {
+      title: 'Screenshot returned as MCP image content',
+      description:
+        'Capture a PNG of the current page and return it as MCP image content (in addition to a text summary and saved file). Whether the image is actually shown to you depends on your MCP connector; if it cannot render images, use browser_text/browser_snapshot, or run OCR on the saved PNG.',
+      inputSchema: {
+        path: z.string().optional().describe('Optional destination path. Defaults to a timestamped file.'),
+        full_page: z.boolean().default(false).describe('Capture the full scrollable page.'),
+      },
+      annotations: { readOnlyHint: false },
+    },
+    tool('browser_screenshot_image', ({ path: inputPath, full_page }) =>
+      withLock(async () => {
+        const page = await ensurePage();
+        const relative = inputPath || `browser-screenshot-image-${Date.now()}.png`;
+        const target = resolveInside(relative);
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        const buffer = await page.screenshot({ fullPage: full_page, type: 'png', timeout: config.browserTimeoutMs });
+        await fsp.writeFile(target, buffer);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                path: toRelative(target),
+                bytes: buffer.length,
+                sizeHuman: formatBytes(buffer.length),
+                full_page,
+                note: 'PNG returned as MCP image content; display depends on the MCP connector.',
+              }),
+            },
+            { type: 'image', data: buffer.toString('base64'), mimeType: 'image/png' },
+          ],
+        };
+      }),
+    ),
+  );
+
+  server.registerTool(
     'browser_eval',
     {
       title: 'Evaluate JavaScript in page',

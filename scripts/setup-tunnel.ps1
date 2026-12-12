@@ -90,6 +90,11 @@ $config = @"
 tunnel: $tunnelId
 credentials-file: $($credentials.Replace('\', '/'))
 
+# HTTP/2 over IPv4 is more stable on networks that drop QUIC or IPv6.
+# Remove these two lines if your network handles QUIC/IPv6 well.
+protocol: http2
+edge-ip-version: "4"
+
 ingress:
   - hostname: $Hostname
     service: http://127.0.0.1:$Port

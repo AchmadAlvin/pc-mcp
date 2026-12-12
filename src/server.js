@@ -7,6 +7,7 @@ import { config, mode, projectRoot } from './config.js';
 import { createMcpServer } from './mcp.js';
 import { closeBrowser } from './tools/browser.js';
 import { rateLimit, requestContext, auditSafe } from './safety.js';
+import { initSwarm, resolveAgentByToken, swarmInfo } from './swarm/service.js';
 
 const tokenHash = crypto.createHash('sha256').update(config.token).digest();
 const startedAt = Date.now();
@@ -61,13 +62,36 @@ function tokenMatches(candidate) {
   return crypto.timingSafeEqual(candidateHash, tokenHash);
 }
 
-function isAuthorized(req) {
-  const fromPath = req.params?.token;
-  const fromBearer = (req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  const fromHeader = (req.get('x-mcp-token') || '').trim();
-  const fromQuery = typeof req.query.key === 'string' ? req.query.key : '';
+function requestTokens(req) {
+  return [
+    req.params?.token,
+    (req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim(),
+    (req.get('x-mcp-token') || '').trim(),
+    typeof req.query.key === 'string' ? req.query.key : '',
+  ].filter((token) => typeof token === 'string' && token.length > 0);
+}
 
-  return tokenMatches(fromPath) || tokenMatches(fromBearer) || tokenMatches(fromHeader) || tokenMatches(fromQuery);
+async function authorize(req) {
+  const tokens = requestTokens(req);
+  for (const token of tokens) {
+    if (tokenMatches(token)) {
+      return {
+        agent_id: 'owner',
+        name: 'owner',
+        role: 'owner',
+        roles: ['owner', 'coordinator', 'architect'],
+        allowed_tools: ['*'],
+        source: 'owner-token',
+      };
+    }
+  }
+
+  if (!config.swarmEnabled) return null;
+  for (const token of tokens) {
+    const agent = await resolveAgentByToken(token);
+    if (agent) return agent;
+  }
+  return null;
 }
 
 function clientIp(req) {
@@ -111,6 +135,7 @@ app.get('/healthz', (req, res) => {
     service: 'pc-mcp',
     mode,
     paused,
+    swarm: config.swarmEnabled,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
   });
 });
@@ -122,8 +147,10 @@ app.options(['/mcp', '/t/:token/mcp'], (req, res) => {
 
 async function handleMcp(req, res) {
   const ip = clientIp(req);
+  const actor = await authorize(req);
+  if (actor) actor.ip = ip;
 
-  if (!isAuthorized(req)) {
+  if (!actor) {
     // Unknown token: rate-limit harder and answer like a missing route.
     if (!rateLimit(`denied:${ip}`, 30)) {
       return res.status(429).type('text/plain').send('Too Many Requests');
@@ -132,13 +159,13 @@ async function handleMcp(req, res) {
     return res.status(404).type('text/plain').send('Not Found');
   }
 
-  if (!rateLimit(ip)) {
-    auditSafe({ event: 'rate_limited', ip });
+  if (!rateLimit(`agent:${actor.agent_id}`) || !rateLimit(ip)) {
+    auditSafe({ event: 'rate_limited', ip, agent_id: actor.agent_id });
     return res.status(429).type('text/plain').send('Too Many Requests');
   }
 
   if (isPaused()) {
-    auditSafe({ event: 'paused_rejected', ip });
+    auditSafe({ event: 'paused_rejected', ip, agent_id: actor.agent_id });
     return res.status(503).json({
       jsonrpc: '2.0',
       error: { code: -32000, message: 'Server is paused by the owner.' },
@@ -146,7 +173,7 @@ async function handleMcp(req, res) {
     });
   }
 
-  const server = createMcpServer();
+  const server = createMcpServer(actor);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: config.jsonResponse,
@@ -159,7 +186,10 @@ async function handleMcp(req, res) {
 
   try {
     await server.connect(transport);
-    await requestContext.run({ ip }, () => transport.handleRequest(req, res, req.body));
+    await requestContext.run(
+      { ip, agentId: actor.agent_id, role: actor.role, scopes: actor.allowed_tools },
+      () => transport.handleRequest(req, res, req.body),
+    );
   } catch (error) {
     auditSafe({ event: 'request_error', ip, error: error?.message ?? String(error) });
     if (!res.headersSent) {
@@ -198,12 +228,24 @@ app.use((req, res) => {
   res.status(404).type('text/plain').send('Not Found');
 });
 
+if (config.swarmEnabled) {
+  try {
+    await initSwarm();
+    const info = await swarmInfo();
+    console.log('[pc-mcp] swarm mode enabled:', info.state_path);
+    console.log('[pc-mcp] swarm agents:', info.counts.agents, 'paused:', info.paused);
+  } catch (error) {
+    console.error('[pc-mcp] swarm init failed:', error?.message ?? String(error));
+  }
+}
+
 const httpServer = app.listen(config.port, config.host, () => {
   const base = `http://${config.host}:${config.port}`;
   console.log('[pc-mcp] listening on', base);
   console.log('[pc-mcp] sandbox root:', config.root);
   console.log('[pc-mcp] mode:', mode);
-  console.log('[pc-mcp] local MCP URL:', `${base}/t/${config.token}/mcp`);
+  console.log('[pc-mcp] swarm:', config.swarmEnabled ? 'enabled' : 'disabled');
+  console.log('[pc-mcp] local MCP URL: <redacted> (run scripts/show-endpoints.ps1 to print it)');
   console.log('[pc-mcp] health:', `${base}/healthz`);
 });
 

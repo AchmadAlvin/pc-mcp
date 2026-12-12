@@ -12,7 +12,9 @@
     "dev": "node --watch src/server.js",
     "test:client": "node scripts/smoke-test.js",
     "test:rw": "node scripts/smoke-rw.js",
-    "test:browser": "node scripts/smoke-browser.js"
+    "test:browser": "node scripts/smoke-browser.js",
+    "test:swarm": "node scripts/smoke-swarm.js",
+    "setup:agents": "node scripts/setup-agents.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

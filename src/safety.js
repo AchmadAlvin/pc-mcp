@@ -97,7 +97,9 @@ export function isSecretPath(target) {
 
 export function resolveInside(input) {
   const raw = String(input ?? '.').trim() || '.';
+  const allowOutside = config.allowOutsideRoot;
 
+  // UNC/network shares are always blocked; this mode opens local filesystem access.
   if (raw.startsWith('\\\\') || raw.startsWith('//')) {
     throw new SecurityError('UNC paths are not allowed.');
   }
@@ -110,10 +112,12 @@ export function resolveInside(input) {
     throw new SecurityError('Alternate data streams are not allowed.');
   }
 
-  assertInside(path.relative(realRoot, target));
-
   const real = realpathLoose(target);
-  assertInside(path.relative(realRoot, real));
+
+  if (!allowOutside) {
+    assertInside(path.relative(realRoot, target));
+    assertInside(path.relative(realRoot, real));
+  }
 
   if (isSecretPath(real)) {
     throw new SecurityError('Access blocked by the secret-file policy.');
@@ -136,9 +140,22 @@ export function auditSafe(entry) {
   audit(entry).catch(() => {});
 }
 
+const SECRET_KEY_PATTERN = /^(token|.*_token|api[_-]?key|secret|.*_secret|password|passwd|authorization|cookie|client_secret|private_key)$/i;
+
+function redactArgs(value, depth = 0) {
+  if (depth > 6) return '[depth-limit]';
+  if (Array.isArray(value)) return value.slice(0, 50).map((item) => redactArgs(item, depth + 1));
+  if (!value || typeof value !== 'object') return value;
+  const output = {};
+  for (const [key, item] of Object.entries(value)) {
+    output[key] = SECRET_KEY_PATTERN.test(key) ? '[redacted]' : redactArgs(item, depth + 1);
+  }
+  return output;
+}
+
 export function summarizeArgs(args) {
   try {
-    const text = JSON.stringify(args ?? {});
+    const text = JSON.stringify(redactArgs(args ?? {}));
     return text.length > 400 ? `${text.slice(0, 400)}…` : text;
   } catch {
     return '[unserializable]';

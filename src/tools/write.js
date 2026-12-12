@@ -7,8 +7,13 @@ import { resolveInside, toRelative, SecurityError } from '../safety.js';
 import { json, tool, formatBytes } from '../result.js';
 
 function assertNotRoot(target) {
-  if (path.resolve(target) === path.resolve(realRoot)) {
+  const resolved = path.resolve(target);
+  if (resolved === path.resolve(realRoot)) {
     throw new SecurityError('Refusing to modify the sandbox root itself.');
+  }
+  const { root } = path.parse(resolved);
+  if (root && resolved.toLowerCase() === path.resolve(root).toLowerCase()) {
+    throw new SecurityError('Refusing to modify a drive root.');
   }
 }
 

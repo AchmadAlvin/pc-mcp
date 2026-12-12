@@ -94,6 +94,27 @@ the tunnel.
 
 ---
 
+## Swarm mode (local orchestrator)
+
+This fork adds an optional swarm hub: an owner connects with `MCP_TOKEN`, registers worker
+agents with their own tokens, creates a job, and workers claim read-only tasks from a persistent
+queue. Workers never talk to each other directly and never get write, shell, or browser tools by
+default.
+
+Enable it with `MCP_ENABLE_SWARM=1`, then read [SWARM.md](SWARM.md) for the full tutorial:
+registering agents, `/swarm` prompts, task claiming, evidence rules, and the Cloudflare tunnel
+setup. Test it with:
+
+```powershell
+npm run test:swarm
+```
+
+Swarm mode coordinates **MCP-connected workers** and a manual handoff flow. It does not log in to
+Gemini/ChatGPT/Claude web UIs or control them automatically; that requires provider API/CLI
+adapters.
+
+---
+
 ## Let an AI agent set it up
 
 Copy the prompt below into the AI agent that has access to this PC (Claude Code, Codex, Gemini
@@ -194,6 +215,25 @@ PUBLIC_HOST=mcp.example.com
 ```
 
 Make sure the DNS record is **proxied** (orange cloud) in Cloudflare.
+
+### Auto-restart (watchdog)
+
+`cloudflared` can exit on its own (network drops, sleep/resume). The watchdog keeps both
+processes alive and restarts the tunnel when the public health check fails:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1
+```
+
+It registers the `PC MCP Watchdog` Scheduled Task (runs at logon, one instance) which:
+
+- starts the server if `127.0.0.1:<port>/healthz` stops answering,
+- starts `cloudflared` whenever no named-tunnel process is running,
+- checks `https://<PUBLIC_HOST>/healthz` every 60s and restarts the tunnel after 2 failures.
+
+Logs: `logs\watchdog.log`, tunnel output in `logs\watchdog-tunnel.*.log`.
+Disable with `Disable-ScheduledTask -TaskName 'PC MCP Watchdog'`, remove with
+`scripts\uninstall-watchdog.ps1`.
 
 ---
 
@@ -337,6 +377,7 @@ With the server running locally:
 npm run test:client    # initialize, tools/list, read, search, path/secret guards
 npm run test:rw        # CRUD, fs_edit, code_search, git, shell (50 checks)
 npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28 checks)
+npm run test:swarm     # agent registration, worker tool scoping, claim, complete, result
 ```
 
 To test through the public URL:
@@ -386,6 +427,9 @@ src/
   tools/sys.js             sys_info, disk_usage
   tools/git.js             status/diff/log/commit
   tools/browser.js         browser automation
+  swarm/store.js           persistent JSON state for agents/jobs/tasks
+  swarm/service.js         registry, job DAG, claim/lease/fencing, pause
+  swarm/tools.js           MCP tools exposed to owner and workers
 scripts/
   setup.ps1                create .env and generate a token
   setup-tunnel.ps1         create/route a Cloudflare named tunnel
@@ -393,12 +437,17 @@ scripts/
   status.ps1               server, process, tunnel, DNS, audit
   stop.ps1                 pause or hard stop
   install-autostart.ps1    optional Scheduled Tasks at login
+  install-watchdog.ps1     auto-restart watchdog Scheduled Task
+  uninstall-watchdog.ps1   remove the watchdog
+  watchdog.ps1             keeps server + tunnel alive, public health check
   edge-setup.mjs           optional Cloudflare WAF/rate-limit rules
   pdf-text.ps1             PDF text + scan detection
   ocr.ps1                  Windows OCR
   smoke-test.js            end-to-end HTTP smoke test
   smoke-rw.js              CRUD/edit/search/git/shell tests
   smoke-browser.js         browser automation tests
+  smoke-swarm.js           agent scoping, claim, complete, result tests
+  new-agent-token.js       generate a worker token + register example
   browser-fixture.html     deterministic test page
 workspace/                 default sandbox root
 logs/                      audit, HTTP log, backups, process logs

@@ -1,0 +1,215 @@
+﻿# Watchdog: keep the local MCP server and the named Cloudflare tunnel alive.
+# Installed as the "PC MCP Watchdog" Scheduled Task by scripts/install-watchdog.ps1.
+#
+# Loop:
+#   - start the MCP server if 127.0.0.1:<port>/healthz stops answering
+#   - start cloudflared if no tunnel process is running
+#   - check https://<PUBLIC_HOST>/healthz; restart cloudflared after 2 failures
+#
+# Safe to run by hand. Only one instance is allowed.
+
+param(
+  [int]$IntervalSeconds = 15,
+  [int]$PublicCheckSeconds = 60,
+  [int]$LogRotateBytes = 2097152
+)
+
+$ErrorActionPreference = 'Continue'
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location $root
+
+$logDir = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$watchLog = Join-Path $logDir 'watchdog.log'
+$tunnelErrLog = Join-Path $logDir 'watchdog-tunnel.err.log'
+$tunnelOutLog = Join-Path $logDir 'watchdog-tunnel.out.log'
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+function Get-EnvValue([string]$Name, [string]$Fallback) {
+  $line = Get-Content (Join-Path $root '.env') -ErrorAction SilentlyContinue |
+    Where-Object { $_ -match "^$Name=" } |
+    Select-Object -First 1
+  if (-not $line) { return $Fallback }
+  return (($line -replace "^$Name=", '')).Trim().Trim('"').Trim("'")
+}
+
+function Write-Log([string]$Message) {
+  $line = '[{0}] {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Message
+  Write-Host $line
+  if (Test-Path $watchLog) {
+    if ((Get-Item $watchLog).Length -gt $LogRotateBytes) {
+      Move-Item $watchLog "$watchLog.1" -Force -ErrorAction SilentlyContinue
+    }
+  }
+  Add-Content -Path $watchLog -Value $line -ErrorAction SilentlyContinue
+}
+
+# --- Single instance ---------------------------------------------------------
+$mutex = New-Object System.Threading.Mutex($false, 'Local\PcMcpWatchdog')
+$hasLock = $false
+try {
+  $hasLock = $mutex.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+  $hasLock = $true
+}
+if (-not $hasLock) {
+  Write-Log 'another watchdog instance is already running; exiting'
+  exit 0
+}
+
+# --- Config ------------------------------------------------------------------
+$port = Get-EnvValue 'PORT' '8787'
+$publicHost = Get-EnvValue 'PUBLIC_HOST' ''
+$tunnelName = Get-EnvValue 'TUNNEL_NAME' 'pc-mcp'
+$configPath = Join-Path $root '.cloudflared\config.yml'
+
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+$cloudflared = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
+if (-not $cloudflared) {
+  foreach ($candidate in @(
+      'C:\Program Files (x86)\cloudflared\cloudflared.exe',
+      'C:\Program Files\cloudflared\cloudflared.exe'
+    )) {
+    if (Test-Path $candidate) { $cloudflared = $candidate; break }
+  }
+}
+
+if (-not $node) { Write-Log 'ERROR: node.exe not found in PATH; watchdog cannot manage the server'; exit 1 }
+if (-not $cloudflared) { Write-Log 'ERROR: cloudflared not found; watchdog cannot manage the tunnel'; exit 1 }
+if (-not (Test-Path $configPath)) { Write-Log "ERROR: missing tunnel config $configPath"; exit 1 }
+
+function Test-LocalHealth {
+  try {
+    $h = Invoke-RestMethod "http://127.0.0.1:$port/healthz" -TimeoutSec 4
+    return [bool]$h.ok
+  } catch { return $false }
+}
+
+function Get-TunnelProcesses {
+  return @(Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*$tunnelName*" -or $_.CommandLine -like '*\.cloudflared\*' })
+}
+
+function Start-Server {
+  Write-Log 'starting MCP server'
+  Start-Process -FilePath $node `
+    -ArgumentList 'src/server.js' `
+    -WorkingDirectory $root `
+    -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
+    -RedirectStandardError (Join-Path $logDir 'server.err.log') `
+    -WindowStyle Hidden | Out-Null
+  for ($i = 0; $i -lt 25; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-LocalHealth) { Write-Log 'MCP server is up'; return $true }
+  }
+  Write-Log 'MCP server did not answer healthz within 25s'
+  return $false
+}
+
+function Restart-Server {
+  Write-Log 'restarting unresponsive MCP server'
+  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Seconds 2
+  return (Start-Server)
+}
+
+function Start-Tunnel {
+  Remove-Item $tunnelErrLog -Force -ErrorAction SilentlyContinue
+  Remove-Item $tunnelOutLog -Force -ErrorAction SilentlyContinue
+  Write-Log ("starting cloudflared tunnel '{0}'" -f $tunnelName)
+  Start-Process -FilePath $cloudflared `
+    -ArgumentList @('--config', "`"$configPath`"", 'tunnel', '--no-autoupdate', 'run', $tunnelName) `
+    -WorkingDirectory $root `
+    -RedirectStandardOutput $tunnelOutLog `
+    -RedirectStandardError $tunnelErrLog `
+    -WindowStyle Hidden | Out-Null
+
+  for ($i = 0; $i -lt 30; $i++) {
+    Start-Sleep -Seconds 1
+    if (@(Get-TunnelProcesses).Count -eq 0) {
+      Write-Log 'cloudflared exited during startup (check logs\watchdog-tunnel.err.log)'
+      return $false
+    }
+    if ((Test-Path $tunnelErrLog) -and
+      (Select-String -Path $tunnelErrLog -Pattern 'Registered tunnel connection' -Quiet -ErrorAction SilentlyContinue)) {
+      Write-Log 'tunnel registered to the Cloudflare edge'
+      return $true
+    }
+  }
+  Write-Log 'tunnel process is running but did not register within 30s'
+  return $false
+}
+
+function Restart-Tunnel {
+  Write-Log 'restarting cloudflared tunnel'
+  Get-TunnelProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Seconds 3
+  return (Start-Tunnel)
+}
+
+function Test-PublicHealth {
+  if (-not $publicHost) { return $true }
+  try {
+    $r = Invoke-WebRequest -Uri "https://$publicHost/healthz" -UseBasicParsing -TimeoutSec 15
+    return ($r.StatusCode -eq 200)
+  } catch { return $false }
+}
+
+# --- Main loop ---------------------------------------------------------------
+$lastTunnelStart = [datetime]::MinValue
+$lastServerRestart = [datetime]::MinValue
+$lastPublicCheck = [datetime]::MinValue
+$lastHeartbeat = [datetime]::MinValue
+$localFails = 0
+$publicFails = 0
+
+Write-Log ("watchdog started (interval {0}s, public check {1}s, tunnel '{2}', host '{3}')" -f `
+    $IntervalSeconds, $PublicCheckSeconds, $tunnelName, $publicHost)
+
+while ($true) {
+  # 1. MCP server
+  if (Test-LocalHealth) {
+    $localFails = 0
+  } else {
+    $localFails++
+    if ($localFails -ge 3 -and ((Get-Date) - $lastServerRestart).TotalSeconds -ge 120) {
+      Restart-Server | Out-Null
+      $lastServerRestart = Get-Date
+      $localFails = 0
+    }
+  }
+
+  # 2. Tunnel process
+  if (@(Get-TunnelProcesses).Count -eq 0) {
+    if (((Get-Date) - $lastTunnelStart).TotalSeconds -ge 20) {
+      Start-Tunnel | Out-Null
+      $lastTunnelStart = Get-Date
+      $publicFails = 0
+    }
+  } elseif (((Get-Date) - $lastPublicCheck).TotalSeconds -ge $PublicCheckSeconds) {
+    # 3. Public reachability (only when tunnel is running)
+    $lastPublicCheck = Get-Date
+    if (Test-PublicHealth) {
+      $publicFails = 0
+    } else {
+      $publicFails++
+      Write-Log ("public health check failed ({0}/2)" -f $publicFails)
+      if ($publicFails -ge 2 -and ((Get-Date) - $lastTunnelStart).TotalSeconds -ge 90) {
+        Restart-Tunnel | Out-Null
+        $lastTunnelStart = Get-Date
+        $publicFails = 0
+      }
+    }
+  }
+
+  if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 600) {
+    $tunnelCount = @(Get-TunnelProcesses).Count
+    Write-Log ("heartbeat: local_ok={0} tunnel_processes={1}" -f (Test-LocalHealth), $tunnelCount)
+    $lastHeartbeat = Get-Date
+  }
+
+  Start-Sleep -Seconds $IntervalSeconds
+}
