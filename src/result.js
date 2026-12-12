@@ -14,8 +14,20 @@ export function ok(text) {
   return { content: [{ type: 'text', text: cap(String(text)) }] };
 }
 
+// Compact JSON on purpose: indentation costs the model tokens and carries no information.
 export function json(value) {
-  return ok(JSON.stringify(value, null, 2));
+  return ok(JSON.stringify(value));
+}
+
+// Text block (metadata) plus a real MCP image block. Image bytes are never written to the audit log:
+// tool() only records the arguments, not the result.
+export function imageResult(buffer, mimeType, info) {
+  return {
+    content: [
+      { type: 'text', text: typeof info === 'string' ? info : JSON.stringify(info) },
+      { type: 'image', data: buffer.toString('base64'), mimeType },
+    ],
+  };
 }
 
 export function fail(message) {

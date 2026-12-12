@@ -294,7 +294,7 @@ check(
   caps.text,
 );
 check(
-  'capabilities declares missing vision',
+  'capabilities notes image display caveat',
   (capsJson?.not_supported ?? []).some((line) => /image/i.test(line)),
   caps.text,
 );

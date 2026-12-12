@@ -101,7 +101,7 @@ if (-not $publicHost) {
   }
   try {
     $health = Invoke-RestMethod "https://$publicHost/healthz" -TimeoutSec 8
-    Ok ("public health ok={0} swarm={1} mode={2}" -f $health.ok, $health.swarm, $health.mode)
+    Ok ("public health ok={0} mode={1}" -f $health.ok, $health.mode)
   } catch {
     Warn "public /healthz not reachable yet: $($_.Exception.Message)"
   }
@@ -118,7 +118,7 @@ if (-not (Test-Path $cert)) {
   exit 0
 }
 if (-not (Test-Path $configPath) -or -not $publicHost) {
-  Write-Host '  1. powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname mcp.domainkamu.com -TunnelName pc-mcp-swarm -Port 8787'
+  Write-Host '  1. powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname mcp.domainkamu.com -TunnelName pc-mcp -Port 8787'
   Write-Host '  2. confirm the DNS record is CNAME -> <tunnel-uuid>.cfargotunnel.com, Proxied'
   Write-Host '  3. run .\PC MCP.bat'
   exit 0

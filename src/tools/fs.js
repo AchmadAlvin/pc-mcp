@@ -86,8 +86,7 @@ async function listDir(dir, depth, state, includeHidden, out) {
       path: rel,
       type: entry.isFile() ? 'file' : 'other',
       size: stat?.size ?? null,
-      sizeHuman: stat ? formatBytes(stat.size) : null,
-      modified: stat ? stat.mtime.toISOString() : null,
+      modified: stat ? stat.mtime.toISOString().slice(0, 10) : null,
     });
   }
 }

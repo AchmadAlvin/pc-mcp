@@ -15,6 +15,36 @@ function numberFromEnv(name, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+// Mode presets. Any individual MCP_* switch in .env overrides the preset for that switch only.
+export const PROFILES = {
+  restricted: { write: false, shell: false, browser: false, outside: false, secrets: false, screen: false },
+  standard: { write: true, shell: true, browser: true, outside: false, secrets: false, screen: false },
+  unrestricted: { write: true, shell: true, browser: true, outside: true, secrets: true, screen: true },
+};
+
+// An unset MCP_MODE falls back to "restricted", so an old or half-configured .env never gains
+// shell or write access by accident.
+const profileName = (process.env.MCP_MODE || 'restricted').trim().toLowerCase();
+const profile = PROFILES[profileName];
+if (!profile) {
+  console.error(`[pc-mcp] Unknown MCP_MODE "${profileName}". Use one of: ${Object.keys(PROFILES).join(', ')}.`);
+  process.exit(1);
+}
+
+function flag(name, fallback) {
+  const raw = (process.env[name] ?? '').trim();
+  return raw === '' ? fallback : raw === '1';
+}
+
+const effective = {
+  write: flag('MCP_ENABLE_WRITE', profile.write),
+  shell: flag('MCP_ENABLE_SHELL', profile.shell),
+  browser: flag('MCP_ENABLE_BROWSER', profile.browser),
+  outside: flag('MCP_ALLOW_OUTSIDE_ROOT', profile.outside),
+  secrets: flag('MCP_ALLOW_SECRETS', profile.secrets),
+  screen: flag('MCP_ENABLE_SCREEN', profile.screen),
+};
+
 export const config = {
   host: process.env.HOST || '127.0.0.1',
   port: numberFromEnv('PORT', 8787),
@@ -24,13 +54,14 @@ export const config = {
   maxReadBytes: numberFromEnv('MAX_READ_BYTES', 2 * 1024 * 1024),
   maxListEntries: numberFromEnv('MAX_LIST_ENTRIES', 500),
   rateLimitPerMinute: numberFromEnv('RATE_LIMIT_PER_MINUTE', 120),
-  allowSecrets: process.env.MCP_ALLOW_SECRETS === '1',
-  allowOutsideRoot: process.env.MCP_ALLOW_OUTSIDE_ROOT === '1',
+  allowSecrets: effective.secrets,
+  allowOutsideRoot: effective.outside,
   jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
   logDir: path.join(projectRoot, 'logs'),
-  writeEnabled: process.env.MCP_ENABLE_WRITE === '1',
-  shellEnabled: process.env.MCP_ENABLE_SHELL === '1',
-  browserEnabled: process.env.MCP_ENABLE_BROWSER === '1',
+  writeEnabled: effective.write,
+  shellEnabled: effective.shell,
+  browserEnabled: effective.browser,
+  screenEnabled: effective.screen,
   browserHeadless: process.env.MCP_BROWSER_HEADLESS === '1',
   browserProfile: path.resolve(
     process.env.MCP_BROWSER_PROFILE ||
@@ -39,13 +70,9 @@ export const config = {
   browserTimeoutMs: numberFromEnv('MCP_BROWSER_TIMEOUT_MS', 30_000),
   maxWriteBytes: numberFromEnv('MAX_WRITE_BYTES', 1_500_000),
   shellTimeoutMs: numberFromEnv('MCP_SHELL_TIMEOUT_MS', 60_000),
-  swarmEnabled: process.env.MCP_ENABLE_SWARM === '1',
-  swarmDataDir: path.resolve(process.env.SWARM_DATA_DIR || path.join(projectRoot, 'logs', 'swarm')),
-  swarmMaxAgents: numberFromEnv('SWARM_MAX_AGENTS', 4),
-  swarmMaxConcurrency: numberFromEnv('SWARM_MAX_CONCURRENCY', 2),
-  swarmTaskTimeoutMs: numberFromEnv('SWARM_TASK_TIMEOUT_MS', 120_000),
-  swarmLeaseMs: numberFromEnv('SWARM_LEASE_MS', 60_000),
-  swarmAgentsJson: process.env.SWARM_AGENTS_JSON || '',
+  // Screenshots are downscaled and sent as JPEG so they stay small enough for web AI clients.
+  imageMaxWidth: numberFromEnv('MCP_IMAGE_MAX_WIDTH', 1568),
+  imageQuality: Math.min(95, numberFromEnv('MCP_IMAGE_QUALITY', 75)),
 };
 
 if (config.token.length < 32) {
@@ -60,4 +87,5 @@ if (!fs.existsSync(config.root)) {
 // Real path of the sandbox root, used to defeat junctions/symlinks that point elsewhere.
 export const realRoot = fs.realpathSync.native(config.root);
 
-export const mode = config.shellEnabled ? 'read-write + shell' : config.writeEnabled ? 'read-write' : 'read-only';
+const customized = Object.keys(effective).some((key) => effective[key] !== profile[key]);
+export const mode = customized ? `${profileName}+custom` : profileName;

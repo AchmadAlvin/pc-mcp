@@ -43,14 +43,14 @@ Write-Host ''
 Write-Host 'Health check' -ForegroundColor Cyan
 try {
   $local = Invoke-RestMethod "http://127.0.0.1:$port/healthz" -TimeoutSec 5
-  Write-Host ("  local : ok={0} swarm={1} mode={2}" -f $local.ok, $local.swarm, $local.mode) -ForegroundColor Green
+  Write-Host ("  local : ok={0} mode={1}" -f $local.ok, $local.mode) -ForegroundColor Green
 } catch {
   Write-Host "  local : not responding ($($_.Exception.Message))" -ForegroundColor Red
 }
 if ($hostname) {
   try {
     $public = Invoke-RestMethod "https://$hostname/healthz" -TimeoutSec 15
-    Write-Host ("  public: ok={0} swarm={1} mode={2}" -f $public.ok, $public.swarm, $public.mode) -ForegroundColor Green
+    Write-Host ("  public: ok={0} mode={1}" -f $public.ok, $public.mode) -ForegroundColor Green
   } catch {
     Write-Host "  public: not reachable ($($_.Exception.Message))" -ForegroundColor Yellow
   }

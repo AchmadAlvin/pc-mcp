@@ -2,7 +2,6 @@ node_modules/
 .env
 .env.*
 !.env.example
-.swarm-agents.local.json
 logs/
 *.log
 PAUSE
@@ -14,3 +13,8 @@ dist/
 build/
 .DS_Store
 Thumbs.db
+.browser-profile/
+test-root/
+.mymcp/
+workspace/*
+!workspace/.gitkeep

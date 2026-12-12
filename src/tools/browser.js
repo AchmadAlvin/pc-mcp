@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { resolveInside, toRelative } from '../safety.js';
-import { json, tool, formatBytes } from '../result.js';
+import { imageResult, json, tool, formatBytes } from '../result.js';
 
 const INTERACTIVE_SELECTOR = [
   'a[href]',
@@ -268,7 +268,7 @@ export function registerBrowserTools(server) {
     'browser_text',
     {
       title: 'Read visible page text',
-      description: 'Return the visible text of the current page (truncated). Use this to read content; screenshots are not visible to the model.',
+      description: 'Return the visible text of the current page (truncated). Cheaper than a screenshot when you only need to read content.',
       inputSchema: {
         max_chars: z.number().int().min(200).max(20000).default(8000).describe('Maximum characters to return.'),
       },
@@ -354,70 +354,50 @@ export function registerBrowserTools(server) {
   server.registerTool(
     'browser_screenshot',
     {
-      title: 'Save screenshot to disk',
+      title: 'Screenshot of the current page (returned as image)',
       description:
-        'Save a PNG screenshot inside the sandbox and return its path and size. The image is NOT sent to the model; use browser_text or browser_snapshot to read content.',
+        'Capture the current browser page and return it as a real JPEG image. To only read text use browser_text or browser_snapshot, which are cheaper. Nothing is written to disk unless path is given. full_page on a very long page can exceed the size limit; then capture the visible area instead.',
       inputSchema: {
-        path: z.string().optional().describe('Destination path relative to the sandbox root. Defaults to a timestamped file.'),
+        path: z.string().optional().describe('Optional .jpg path inside the sandbox to also save a copy. Never overwrites.'),
         full_page: z.boolean().default(false).describe('Capture the full scrollable page.'),
       },
-      annotations: { readOnlyHint: false },
+      annotations: { readOnlyHint: true },
     },
     tool('browser_screenshot', ({ path: inputPath, full_page }) =>
       withLock(async () => {
         const page = await ensurePage();
-        const relative = inputPath || `browser-screenshot-${Date.now()}.png`;
-        const target = resolveInside(relative);
-        await fsp.mkdir(path.dirname(target), { recursive: true });
-        await page.screenshot({ path: target, fullPage: full_page, timeout: config.browserTimeoutMs });
-        const stat = await fsp.stat(target);
 
-        return json({
-          path: toRelative(target),
-          bytes: stat.size,
-          sizeHuman: formatBytes(stat.size),
-          full_page,
-          note: 'Image saved to disk only; it is not part of the model context.',
+        let target = null;
+        if (inputPath) {
+          if (!/\.jpe?g$/i.test(inputPath)) throw new Error('path must end with .jpg or .jpeg.');
+          target = resolveInside(inputPath);
+          if (await fsp.stat(target).catch(() => null)) {
+            throw new Error(`${toRelative(target)} already exists; refusing to overwrite.`);
+          }
+        }
+
+        const buffer = await page.screenshot({
+          fullPage: full_page,
+          type: 'jpeg',
+          quality: config.imageQuality,
+          timeout: config.browserTimeoutMs,
         });
-      }),
-    ),
-  );
+        if (buffer.length > 2.5 * 1024 * 1024) {
+          throw new Error(
+            `Screenshot is ${formatBytes(buffer.length)}, too large to send. Retry without full_page, or use browser_text/browser_snapshot.`,
+          );
+        }
+        if (target) {
+          await fsp.mkdir(path.dirname(target), { recursive: true });
+          await fsp.writeFile(target, buffer, { flag: 'wx' });
+        }
 
-  server.registerTool(
-    'browser_screenshot_image',
-    {
-      title: 'Screenshot returned as MCP image content',
-      description:
-        'Capture a PNG of the current page and return it as MCP image content (in addition to a text summary and saved file). Whether the image is actually shown to you depends on your MCP connector; if it cannot render images, use browser_text/browser_snapshot, or run OCR on the saved PNG.',
-      inputSchema: {
-        path: z.string().optional().describe('Optional destination path. Defaults to a timestamped file.'),
-        full_page: z.boolean().default(false).describe('Capture the full scrollable page.'),
-      },
-      annotations: { readOnlyHint: false },
-    },
-    tool('browser_screenshot_image', ({ path: inputPath, full_page }) =>
-      withLock(async () => {
-        const page = await ensurePage();
-        const relative = inputPath || `browser-screenshot-image-${Date.now()}.png`;
-        const target = resolveInside(relative);
-        await fsp.mkdir(path.dirname(target), { recursive: true });
-        const buffer = await page.screenshot({ fullPage: full_page, type: 'png', timeout: config.browserTimeoutMs });
-        await fsp.writeFile(target, buffer);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                path: toRelative(target),
-                bytes: buffer.length,
-                sizeHuman: formatBytes(buffer.length),
-                full_page,
-                note: 'PNG returned as MCP image content; display depends on the MCP connector.',
-              }),
-            },
-            { type: 'image', data: buffer.toString('base64'), mimeType: 'image/png' },
-          ],
-        };
+        return imageResult(buffer, 'image/jpeg', {
+          bytes: buffer.length,
+          sizeHuman: formatBytes(buffer.length),
+          full_page,
+          ...(target ? { path: toRelative(target) } : {}),
+        });
       }),
     ),
   );

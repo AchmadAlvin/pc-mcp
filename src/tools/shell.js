@@ -5,9 +5,13 @@ import { config } from '../config.js';
 import { resolveInside, toRelative, SecurityError } from '../safety.js';
 import { json, tool } from '../result.js';
 
-const MAX_OUTPUT_BYTES = 512 * 1024;
+const MAX_OUTPUT_CHARS = 512 * 1024;
+
+// Make PowerShell write UTF-8 (the default is an OEM code page that garbles non-ASCII text).
+const UTF8_PRELUDE = '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;';
 
 // Guardrail, not a sandbox. These patterns block the most catastrophic commands.
+// The real boundary is MCP_MODE: do not hand a restricted job to an AI in unrestricted mode.
 const DENY_PATTERNS = [
   /\bformat(\.com)?\s+[a-z]:/i,
   /\bdiskpart\b/i,
@@ -54,7 +58,7 @@ export function registerShellTools(server) {
     {
       title: 'Run shell command',
       description:
-        'Run a PowerShell command on the Windows PC. Working directory defaults to the sandbox root. Runs with the same user privileges as the server, so it is NOT limited to the sandbox. Returns exit code, stdout and stderr. Default timeout 60s (max 300s). Catastrophic commands (format, diskpart, bcdedit, shutdown, registry mass-delete) are blocked.',
+        'Run a PowerShell command on the Windows PC. Working directory defaults to the sandbox root. Runs with the same user privileges as the server, so it is NOT limited to the sandbox. Returns exit_code, stdout, stderr (UTF-8). Default timeout 60s (max 300s). Catastrophic commands (format, diskpart, bcdedit, shutdown, registry mass-delete) are blocked.',
       inputSchema: {
         command: z.string().min(1).describe('PowerShell command to execute.'),
         cwd: z.string().default('.').describe('Working folder relative to the sandbox root.'),
@@ -75,7 +79,7 @@ export function registerShellTools(server) {
       return new Promise((resolve, reject) => {
         const child = spawn(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', UTF8_PRELUDE + command],
           {
             cwd: workdir,
             env: sanitizedEnv(),
@@ -84,20 +88,21 @@ export function registerShellTools(server) {
           },
         );
 
+        // setEncoding keeps multi-byte characters intact when they straddle two chunks.
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+
         let stdout = '';
         let stderr = '';
         let truncated = false;
         let timedOut = false;
 
-        const collect = (chunk, isErr) => {
-          const text = chunk.toString('utf8');
+        const collect = (text, isErr) => {
           if (isErr) {
-            if (stderr.length < MAX_OUTPUT_BYTES) stderr += text;
+            if (stderr.length < MAX_OUTPUT_CHARS) stderr += text;
             else truncated = true;
-          } else {
-            if (stdout.length < MAX_OUTPUT_BYTES) stdout += text;
-            else truncated = true;
-          }
+          } else if (stdout.length < MAX_OUTPUT_CHARS) stdout += text;
+          else truncated = true;
         };
 
         child.stdout.on('data', (chunk) => collect(chunk, false));
@@ -115,16 +120,15 @@ export function registerShellTools(server) {
 
         child.on('close', (code) => {
           clearTimeout(timer);
+          // The caller already knows its command and cwd, so they are not echoed back.
           resolve(
             json({
-              command,
-              cwd: toRelative(workdir),
               exit_code: code,
-              timed_out: timedOut,
+              ...(timedOut ? { timed_out: true } : {}),
+              ...(truncated ? { stdout_truncated: true } : {}),
               duration_ms: Date.now() - started,
-              stdout_truncated: truncated,
               stdout,
-              stderr,
+              ...(stderr ? { stderr } : {}),
             }),
           );
         });

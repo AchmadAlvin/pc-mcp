@@ -116,10 +116,10 @@ const clickedLink = await call('browser_action', { action: 'click', ref: link?.r
 const afterLink = await call('browser_text', {});
 check('click reveals hidden content', clickedLink.ok && /Details opened/.test(afterLink.text), afterLink.text);
 
-const shot = await call('browser_screenshot', { path: '.browser-test/shot.png' });
+const shot = await call('browser_screenshot', { path: '.browser-test/shot.jpg' });
 const shotJson = parse(shot.text);
 check('browser_screenshot writes file', shot.ok && (shotJson?.bytes ?? 0) > 0, shot.text);
-const stat = await call('fs_stat', { path: '.browser-test/shot.png' });
+const stat = await call('fs_stat', { path: '.browser-test/shot.jpg' });
 check('screenshot exists in sandbox', stat.ok, stat.text);
 
 const newTab = await call('browser_tabs', { action: 'new', url: fixture });

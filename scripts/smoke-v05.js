@@ -1,0 +1,288 @@
+// v0.5 checks: mode presets, capabilities vs tools/list, handoff board, image results, single token.
+// Starts its own server processes on test ports; it does not touch a running server.
+import { spawn, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const sandbox = path.join(root, 'test-root');
+const BASE_PORT = 18870;
+
+let pass = 0;
+let failed = 0;
+function check(name, condition, detail = '') {
+  if (condition) {
+    pass += 1;
+    console.log(`  ok   ${name}`);
+  } else {
+    failed += 1;
+    console.log(`  FAIL ${name}${detail ? `\n       ${String(detail).slice(0, 400)}` : ''}`);
+  }
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function startServer(port, token, env) {
+  const child = spawn(process.execPath, ['src/server.js'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      MCP_TOKEN: token,
+      MCP_ROOT: sandbox,
+      MCP_BROWSER_HEADLESS: '1',
+      MCP_ENABLE_WRITE: '',
+      MCP_ENABLE_SHELL: '',
+      MCP_ENABLE_BROWSER: '',
+      MCP_ENABLE_SCREEN: '',
+      MCP_ALLOW_OUTSIDE_ROOT: '',
+      MCP_ALLOW_SECRETS: '',
+      ...env,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  child.stderr.on('data', (chunk) => (output += chunk));
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  return { child, exited, output: () => output };
+}
+
+async function waitHealthy(port) {
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/healthz`);
+      if (res.ok) return await res.json();
+    } catch {
+      // not up yet
+    }
+    await sleep(250);
+  }
+  return null;
+}
+
+function client(port, token) {
+  let id = 0;
+  async function rpc(method, params = {}) {
+    id += 1;
+    const res = await fetch(`http://127.0.0.1:${port}/t/${token}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+    });
+    const text = await res.text();
+    let body = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      const line = text.split('\n').find((entry) => entry.startsWith('data:'));
+      if (line) body = JSON.parse(line.slice(5));
+    }
+    return { status: res.status, body };
+  }
+  async function call(name, args = {}) {
+    const { body } = await rpc('tools/call', { name, arguments: args });
+    const result = body?.result;
+    const text = (result?.content ?? []).find((block) => block.type === 'text')?.text ?? body?.error?.message ?? '';
+    return { ok: !!result && !result.isError, text, content: result?.content ?? [] };
+  }
+  return { rpc, call };
+}
+
+async function tools(api) {
+  const { body } = await api.rpc('tools/list');
+  return (body?.result?.tools ?? []).map((entry) => entry.name);
+}
+
+const has = (list, ...names) => names.every((name) => list.includes(name));
+const lacks = (list, ...names) => names.every((name) => !list.includes(name));
+
+const servers = [];
+async function run(label, index, env, body) {
+  console.log(`\n[${label}]`);
+  const port = BASE_PORT + index;
+  const token = crypto.randomBytes(32).toString('base64url');
+  const server = startServer(port, token, env);
+  servers.push(server);
+  const health = await waitHealthy(port);
+  check(`${label}: server starts`, !!health, server.output());
+  if (!health) return;
+  await body({ port, token, health, api: client(port, token), server });
+  server.child.kill();
+  await server.exited;
+}
+
+await fs.mkdir(sandbox, { recursive: true });
+
+// --- restricted ---
+await run('restricted', 0, { MCP_MODE: 'restricted' }, async ({ health, api }) => {
+  const init = await api.rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'smoke-v05', version: '0' },
+  });
+  const list = await tools(api);
+  check('healthz reports mode', health.mode === 'restricted', JSON.stringify(health));
+  check('instructions state the mode', /Mode: restricted\./.test(init.body?.result?.instructions ?? ''));
+  check('read tools present', has(list, 'ping', 'capabilities', 'fs_read', 'fs_list', 'code_search', 'git_status', 'project_open'), list.join(','));
+  check('no write/shell/browser/screen tools', lacks(list, 'fs_write', 'fs_edit', 'fs_delete', 'git_commit', 'shell_run', 'browser_open', 'screen_capture', 'project_checkpoint'), list.join(','));
+  check('swarm tools are gone', !list.some((name) => name.startsWith('swarm_')));
+  const caps = JSON.parse((await api.call('capabilities')).text);
+  check('capabilities.tools equals tools/list', JSON.stringify(caps.tools) === JSON.stringify([...list].sort()), JSON.stringify(caps.tools));
+  const blocked = await api.call('fs_read', { path: '../../.env' });
+  check('fs_read cannot leave the sandbox', !blocked.ok, blocked.text);
+  const open = await api.call('project_open', { path: '.' });
+  check('project_open works read-only', open.ok, open.text);
+});
+
+// --- standard ---
+await run('standard', 1, { MCP_MODE: 'standard' }, async ({ health, api }) => {
+  await api.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke-v05', version: '0' } });
+  const list = await tools(api);
+  check('healthz reports mode', health.mode === 'standard', JSON.stringify(health));
+  check('write, shell, browser and handoff tools present', has(list, 'fs_write', 'fs_edit', 'git_commit', 'shell_run', 'browser_open', 'browser_screenshot', 'project_checkpoint'), list.join(','));
+  check('no screen_capture, no browser_screenshot_image', lacks(list, 'screen_capture', 'browser_screenshot_image'), list.join(','));
+  const caps = JSON.parse((await api.call('capabilities')).text);
+  check('capabilities.tools equals tools/list', JSON.stringify(caps.tools) === JSON.stringify([...list].sort()));
+  check('capabilities reports image settings', caps.images?.format === 'jpeg', JSON.stringify(caps.images));
+
+  // Handoff board in a throw-away git repository.
+  const demo = path.join(sandbox, 'handoff-demo');
+  await fs.rm(demo, { recursive: true, force: true });
+  await fs.mkdir(demo, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: demo });
+  await fs.writeFile(path.join(demo, 'app.txt'), 'hello\n');
+
+  const first = await api.call('project_open', { path: 'handoff-demo' });
+  check('project_open on a fresh project says no handoff yet', first.ok && /no handoff yet/i.test(first.text), first.text);
+
+  const cp1 = await api.call('project_checkpoint', {
+    path: 'handoff-demo',
+    agent: 'claude-web',
+    summary: 'set up the skeleton',
+    goal: 'ship the demo',
+    status: 'skeleton done',
+    run: 'npm test',
+    done: ['skeleton'],
+    next: ['write login', 'write tests'],
+    blockers: ['need API key'],
+    decisions: ['use SQLite'],
+    tasks: [
+      { text: 'write login', status: 'doing' },
+      { text: 'write tests', status: 'todo' },
+    ],
+  });
+  check('project_checkpoint saves', cp1.ok && /checkpoint saved/.test(cp1.text), cp1.text);
+  check('checkpoint reports git-exclude', /git-exclude: yes/.test(cp1.text), cp1.text);
+  const handoff = await fs.readFile(path.join(demo, '.mymcp', 'HANDOFF.md'), 'utf8').catch(() => '');
+  check('HANDOFF.md written', /ship the demo/.test(handoff) && /write login/.test(handoff), handoff);
+  const board = await fs.readFile(path.join(demo, '.mymcp', 'board.md'), 'utf8').catch(() => '');
+  check('board.md written with status marks', /\[~\] write login/.test(board) && /\[ \] write tests/.test(board), board);
+
+  const exclude = await fs.readFile(path.join(demo, '.git', 'info', 'exclude'), 'utf8').catch(() => '');
+  check('.mymcp/ is in .git/info/exclude', /^\.mymcp\/$/m.test(exclude), exclude);
+  const status = execFileSync('git', ['status', '--short'], { cwd: demo, encoding: 'utf8' });
+  check('git does not see .mymcp/', !/\.mymcp/.test(status) && /app\.txt/.test(status), status);
+  const gitignore = await fs.stat(path.join(demo, '.gitignore')).catch(() => null);
+  check('project .gitignore untouched', gitignore === null);
+
+  await api.call('fs_write', { path: 'handoff-demo/after.txt', content: 'written after the checkpoint\n' });
+  await sleep(400);
+  const second = await api.call('project_open', { path: 'handoff-demo' });
+  check('project_open shows goal, next steps and blockers', /ship the demo/.test(second.text) && /1\. write login/.test(second.text) && /need API key/.test(second.text), second.text);
+  check('project_open shows the log and the board', /claude-web \| set up the skeleton/.test(second.text) && /\[~\] write login/.test(second.text), second.text);
+  check('project_open lists activity after the checkpoint', /fs_write/.test(second.text) && /Activity since last checkpoint/.test(second.text), second.text);
+  check('project_open shows git changes', /Changed \(/.test(second.text) && /after\.txt/.test(second.text), second.text);
+
+  const cp2 = await api.call('project_checkpoint', {
+    path: 'handoff-demo',
+    agent: 'chatgpt',
+    summary: 'login written',
+    done: ['login'],
+    blockers: [],
+  });
+  check('second checkpoint (another AI) saves', cp2.ok, cp2.text);
+  const merged = await fs.readFile(path.join(demo, '.mymcp', 'HANDOFF.md'), 'utf8');
+  check('lists merge: done appended, goal kept, blockers cleared', /skeleton/.test(merged) && /login/.test(merged) && /ship the demo/.test(merged) && !/need API key/.test(merged), merged);
+  const log = (await fs.readFile(path.join(demo, '.mymcp', 'log.md'), 'utf8')).trim().split('\n');
+  check('log.md is append-only with both agents', log.length === 2 && /claude-web/.test(log[0]) && /chatgpt/.test(log[1]), log.join(' || '));
+
+  const outside = await api.call('project_open', { path: '../..' });
+  check('project_open respects the sandbox', !outside.ok, outside.text);
+  const shot = await api.call('screen_capture', {});
+  check('screen_capture is not callable in standard mode', !shot.ok);
+
+  await fs.rm(demo, { recursive: true, force: true });
+});
+
+// --- unrestricted ---
+await run('unrestricted', 2, { MCP_MODE: 'unrestricted' }, async ({ health, api }) => {
+  await api.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke-v05', version: '0' } });
+  const list = await tools(api);
+  check('healthz reports mode', health.mode === 'unrestricted', JSON.stringify(health));
+  check('screen_capture present', has(list, 'screen_capture'), list.join(','));
+
+  const shot = await api.call('screen_capture', {});
+  const image = shot.content.find((block) => block.type === 'image');
+  if (!shot.ok && /display|screen|handle|Win32|Drawing/i.test(shot.text)) {
+    console.log(`  skip screen_capture image checks (no desktop session): ${shot.text.slice(0, 160)}`);
+  } else {
+    check('screen_capture returns an image block', shot.ok && !!image, shot.text);
+    if (image) {
+      const bytes = Buffer.from(image.data, 'base64');
+      check('image is JPEG', image.mimeType === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8, `${image.mimeType} ${bytes.subarray(0, 4).toString('hex')}`);
+      check('image is small enough for web clients', bytes.length < 2.5 * 1024 * 1024, `${bytes.length} bytes`);
+      const dims = /(\d+)x(\d+) from/.exec(shot.text);
+      check('image is downscaled to the max width', !!dims && Number(dims[1]) <= 1568, shot.text);
+      const zoom = await api.call('screen_capture', { region: { x: 0, y: 0, width: 320, height: 200 } });
+      const zoomImage = zoom.content.find((block) => block.type === 'image');
+      check('region capture is smaller than the full screen', !!zoomImage && Buffer.from(zoomImage.data, 'base64').length < bytes.length, zoom.text);
+    }
+    const png = await api.call('screen_capture', { save_path: 'v05-shot.png' });
+    check('save_path must be .jpg', !png.ok, png.text);
+    const saved = await api.call('screen_capture', { save_path: 'v05-shot.jpg', region: { x: 0, y: 0, width: 160, height: 100 } });
+    check('save_path saves a copy', saved.ok && /saved=/.test(saved.text), saved.text);
+    const again = await api.call('screen_capture', { save_path: 'v05-shot.jpg', region: { x: 0, y: 0, width: 160, height: 100 } });
+    check('save_path never overwrites', !again.ok && /already exists/.test(again.text), again.text);
+    await fs.rm(path.join(sandbox, 'v05-shot.jpg'), { force: true });
+  }
+
+  const outside = await api.call('fs_stat', { path: root });
+  check('fs_* may leave the sandbox in unrestricted mode', outside.ok, outside.text);
+});
+
+// --- preset + override, bad mode, bad token ---
+await run('standard with MCP_ENABLE_SHELL=0', 3, { MCP_MODE: 'standard', MCP_ENABLE_SHELL: '0' }, async ({ health, api }) => {
+  await api.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke-v05', version: '0' } });
+  const list = await tools(api);
+  check('override is reported as +custom', health.mode === 'standard+custom', JSON.stringify(health));
+  check('override removes shell_run only', lacks(list, 'shell_run') && has(list, 'fs_write', 'browser_open'), list.join(','));
+});
+
+await run('single token', 4, { MCP_MODE: 'restricted' }, async ({ port, token }) => {
+  const wrong = await fetch(`http://127.0.0.1:${port}/t/${'x'.repeat(43)}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  });
+  check('a wrong token gets 404', wrong.status === 404, String(wrong.status));
+  const header = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  });
+  check('the bearer header also works', header.status === 200, String(header.status));
+});
+
+console.log('\n[bad mode]');
+const bad = startServer(BASE_PORT + 5, crypto.randomBytes(32).toString('base64url'), { MCP_MODE: 'bogus' });
+const code = await Promise.race([bad.exited, sleep(8000).then(() => 'timeout')]);
+check('an unknown MCP_MODE refuses to start', code === 1 && /Unknown MCP_MODE/.test(bad.output()), `${code} ${bad.output()}`);
+if (code === 'timeout') bad.child.kill();
+
+for (const server of servers) server.child.kill();
+console.log(`\n${failed === 0 ? 'ALL V0.5 TESTS PASSED' : 'SOME TESTS FAILED'} (${pass} passed, ${failed} failed)`);
+process.exit(failed === 0 ? 0 : 1);

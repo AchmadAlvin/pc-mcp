@@ -32,7 +32,9 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
 | Code search | ripgrep search with globs, context, case and literal modes |
 | Shell | PowerShell with timeout and a catastrophic-command blocklist |
 | Git | status, diff, log, stage + commit (never push) |
-| Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
+| Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
+| Handoff | project_open / project_checkpoint: continue another AI's work from .mymcp/ |
+| Screen | screen_capture as a downscaled JPEG image (unrestricted mode) |
 | Documents | PDF text extraction and Windows OCR through `shell_run` |
 | Safety | sandbox paths, secret-file deny list, audit log, rate limit, pause switch |
 
@@ -94,27 +96,41 @@ the tunnel.
 
 ---
 
-## Swarm mode (local orchestrator)
+## Modes
 
-This fork adds an optional swarm hub: an owner connects with `MCP_TOKEN`, registers worker
-agents with their own tokens, creates a job, and workers claim read-only tasks from a persistent
-queue. Workers never talk to each other directly and never get write, shell, or browser tools by
-default.
+One URL, one token, one mode. `MCP_MODE` decides what the AI behind that URL may do:
 
-Enable it with `MCP_ENABLE_SWARM=1`, then read [SWARM.md](SWARM.md) for the full tutorial:
-registering agents, `/swarm` prompts, task claiming, evidence rules, and the Cloudflare tunnel
-setup. Test it with:
+| Mode | Write | Shell | Browser | Outside `MCP_ROOT` | Secret files | Screen capture |
+| --- | --- | --- | --- | --- | --- | --- |
+| `restricted` (default when unset) | no | no | no | no | blocked | no |
+| `standard` | yes | yes | yes | no | blocked | no |
+| `unrestricted` | yes | yes | yes | yes | readable | yes |
 
-```powershell
-npm run test:swarm
-```
+A single `MCP_ENABLE_*` / `MCP_ALLOW_*` switch in `.env` overrides the preset for that switch only
+(the mode is then reported as `standard+custom`). Change the mode by editing `.env` and restarting.
+`shell_run` is never confined to the sandbox, so `standard` is about how much you trust the AI,
+not about isolation.
 
-Swarm mode coordinates **MCP-connected workers** and a manual handoff flow. It does not log in to
-Gemini/ChatGPT/Claude web UIs or control them automatically; that requires provider API/CLI
-adapters.
+## Handoff board
 
----
+When an AI stops halfway (token limit, new chat, another account or another AI), the next one can
+continue from the project itself:
 
+- `project_open(path)` returns one compact answer: the handoff, the board, the recent log, the file
+  and command activity recorded after the last checkpoint (taken from the audit log) and the git state.
+- `project_checkpoint(path, summary, ...)` saves goal, status, next steps, blockers, decisions and a
+  task board after each finished sub-task.
+
+State lives in `<project>/.mymcp/` (`HANDOFF.md`, `board.md`, `log.md`, `state.json`). The folder is
+added to `.git/info/exclude`, a local file that is never committed or pushed, so the project's own
+repository and `.gitignore` stay untouched.
+
+## Screenshots
+
+`screen_capture` (unrestricted mode or `MCP_ENABLE_SCREEN=1`) and `browser_screenshot` return real JPEG
+image content, downscaled (`MCP_IMAGE_MAX_WIDTH`, `MCP_IMAGE_QUALITY`) so web AI clients accept it.
+Nothing is written to disk unless you pass a `.jpg` path. Whether the picture is displayed depends on
+the MCP client; `browser_text`, `browser_snapshot` and OCR are the text fallbacks.
 ## Let an AI agent set it up
 
 Copy the prompt below into the AI agent that has access to this PC (Claude Code, Codex, Gemini
@@ -247,9 +263,14 @@ Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
 | `HOST` | `127.0.0.1` | Local bind address. Keep it on localhost. |
 | `PORT` | `8787` | Local HTTP port. |
 | `MCP_ROOT` | `./workspace` | Folder that `fs_*` tools may touch. |
-| `MCP_ENABLE_WRITE` | `0` | Enable write/edit/delete tools. |
-| `MCP_ENABLE_SHELL` | `0` | Enable `shell_run`. **Not sandboxed.** |
-| `MCP_ENABLE_BROWSER` | `0` | Enable browser automation. |
+| `MCP_MODE` | `restricted` | `restricted`, `standard` or `unrestricted`. See [Modes](#modes). |
+| `MCP_ENABLE_WRITE` | by mode | Override: write/edit/delete tools (`1`/`0`). |
+| `MCP_ENABLE_SHELL` | by mode | Override: `shell_run`. **Not sandboxed.** |
+| `MCP_ENABLE_BROWSER` | by mode | Override: browser automation. |
+| `MCP_ENABLE_SCREEN` | by mode | Override: `screen_capture`. |
+| `MCP_ALLOW_OUTSIDE_ROOT` | by mode | Override: let `fs_*` leave `MCP_ROOT`. |
+| `MCP_ALLOW_SECRETS` | by mode | Override: read `.env`, keys and credentials. |
+| `MCP_IMAGE_MAX_WIDTH` / `MCP_IMAGE_QUALITY` | `1568` / `75` | Screenshot width and JPEG quality. |
 | `MCP_SHELL_TIMEOUT_MS` | `60000` | Default shell timeout (max 300000). |
 | `MCP_BROWSER_HEADLESS` | `0` | `0` = visible Chrome, `1` = headless. |
 | `MCP_BROWSER_PROFILE` | `%LOCALAPPDATA%\pc-mcp\browser-profile` | Separate Chrome profile. |
@@ -259,8 +280,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
 | `TUNNEL_NAME` | `pc-mcp` | Cloudflare named tunnel. |
 | `PUBLIC_HOST` | empty | Stable hostname, for example `mcp.example.com`. |
 
-Start safe: `MCP_ENABLE_WRITE=0`, `MCP_ENABLE_SHELL=0`, `MCP_ENABLE_BROWSER=0`. Enable only
-what you need.
+Start safe: leave `MCP_MODE=restricted` and move up only when you trust the AI.
 
 ---
 
@@ -311,7 +331,7 @@ match unique. Backups live in `logs/backups/<id>/`.
 | `browser_action` | Click, fill, press, select, hover, scroll by ref. |
 | `browser_text` | Visible page text. |
 | `browser_tabs` | List, open, select or close tabs. |
-| `browser_screenshot` | Save a PNG inside the sandbox; it is **not** sent to the model. |
+| `browser_screenshot` | Current page as a JPEG image sent to the model (optional `.jpg` copy). |
 | `browser_eval` | Run JavaScript in the page context; JSON-safe result. |
 | `browser_close` | Close the automation browser. |
 
@@ -377,7 +397,7 @@ With the server running locally:
 npm run test:client    # initialize, tools/list, read, search, path/secret guards
 npm run test:rw        # CRUD, fs_edit, code_search, git, shell (50 checks)
 npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28 checks)
-npm run test:swarm     # agent registration, worker tool scoping, claim, complete, result
+npm run test:v05       # modes, handoff board, image results
 ```
 
 To test through the public URL:
@@ -427,9 +447,7 @@ src/
   tools/sys.js             sys_info, disk_usage
   tools/git.js             status/diff/log/commit
   tools/browser.js         browser automation
-  swarm/store.js           persistent JSON state for agents/jobs/tasks
-  swarm/service.js         registry, job DAG, claim/lease/fencing, pause
-  swarm/tools.js           MCP tools exposed to owner and workers
+  tools/project.js         handoff board: project_open, project_checkpoint
 scripts/
   setup.ps1                create .env and generate a token
   setup-tunnel.ps1         create/route a Cloudflare named tunnel
@@ -446,7 +464,7 @@ scripts/
   smoke-test.js            end-to-end HTTP smoke test
   smoke-rw.js              CRUD/edit/search/git/shell tests
   smoke-browser.js         browser automation tests
-  smoke-swarm.js           agent scoping, claim, complete, result tests
+  smoke-v05.js             modes, handoff board, image result tests
   new-agent-token.js       generate a worker token + register example
   browser-fixture.html     deterministic test page
 workspace/                 default sandbox root
