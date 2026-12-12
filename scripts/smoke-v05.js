@@ -32,6 +32,7 @@ function startServer(port, token, env) {
       HOST: '127.0.0.1',
       MCP_TOKEN: token,
       MCP_ROOT: sandbox,
+      MCP_LOG_DIR: path.join(root, 'test-logs'),
       MCP_BROWSER_HEADLESS: '1',
       MCP_ENABLE_WRITE: '',
       MCP_ENABLE_SHELL: '',
@@ -139,7 +140,7 @@ await run('restricted', 0, { MCP_MODE: 'restricted' }, async ({ health, api }) =
 });
 
 // --- standard ---
-await run('standard', 1, { MCP_MODE: 'standard' }, async ({ health, api }) => {
+await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async ({ health, api }) => {
   await api.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke-v05', version: '0' } });
   const list = await tools(api);
   check('healthz reports mode', health.mode === 'standard', JSON.stringify(health));
@@ -209,6 +210,59 @@ await run('standard', 1, { MCP_MODE: 'standard' }, async ({ health, api }) => {
   check('lists merge: done appended, goal kept, blockers cleared', /skeleton/.test(merged) && /login/.test(merged) && /ship the demo/.test(merged) && !/need API key/.test(merged), merged);
   const log = (await fs.readFile(path.join(demo, '.mymcp', 'log.md'), 'utf8')).trim().split('\n');
   check('log.md is append-only with both agents', log.length === 2 && /claude-web/.test(log[0]) && /chatgpt/.test(log[1]), log.join(' || '));
+
+  // --- relay safety: age reporting, optimistic `since`, and backup pruning ---------------
+  const reopened = await api.call('project_open', { path: 'handoff-demo' });
+  const updatedAt = (reopened.text.match(/updated_at: ([0-9TZ:.\-]+)/) ?? [])[1];
+  check('project_open reports checkpoint age and author', /Checkpoint .* ago by chatgpt/.test(reopened.text), reopened.text);
+  check('project_open exposes updated_at for since', !!updatedAt, reopened.text);
+
+  const stale = await api.call('project_checkpoint', {
+    path: 'handoff-demo',
+    agent: 'gemini',
+    summary: 'write based on an old handoff',
+    since: '2020-01-01T00:00:00.000Z',
+  });
+  check('checkpoint refuses a stale since', !stale.ok && /handoff changed since you opened it/.test(stale.text), stale.text);
+
+  const fresh = await api.call('project_checkpoint', {
+    path: 'handoff-demo',
+    agent: 'gemini',
+    summary: 'relay continues from an up-to-date view',
+    since: updatedAt,
+  });
+  check('checkpoint accepts the current since', fresh.ok && /updated_at:/.test(fresh.text), fresh.text);
+
+  await fs.writeFile(path.join(demo, 'edit-me.txt'), 'value1\n');
+  for (const [before, after] of [
+    ['value1', 'value2'],
+    ['value2', 'value3'],
+    ['value3', 'value4'],
+  ]) {
+    const edited = await api.call('fs_edit', {
+      path: 'handoff-demo/edit-me.txt',
+      old_string: before,
+      new_string: after,
+    });
+    if (!edited.ok) {
+      check('fs_edit works for the backup pruning test', false, edited.text);
+      break;
+    }
+  }
+  const backupDirs = await fs.readdir(path.join(root, 'test-logs', 'backups'), { withFileTypes: true }).catch(() => []);
+  let keptForFile = 0;
+  for (const entry of backupDirs) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const meta = JSON.parse(
+        await fs.readFile(path.join(root, 'test-logs', 'backups', entry.name, 'meta.json'), 'utf8'),
+      );
+      if (meta.path === 'handoff-demo/edit-me.txt') keptForFile += 1;
+    } catch {
+      // Ignore foreign folders.
+    }
+  }
+  check('backups are pruned per file (MCP_BACKUP_KEEP=2)', keptForFile === 2, `kept=${keptForFile}`);
 
   const outside = await api.call('project_open', { path: '../..' });
   check('project_open respects the sandbox', !outside.ok, outside.text);

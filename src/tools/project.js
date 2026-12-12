@@ -122,6 +122,50 @@ function renderBoard(tasks) {
   return `${['# Board', '', ...tasks.map((task) => `- ${MARK[task.status] ?? '[ ]'} ${task.text}`)].join('\n')}\n`;
 }
 
+// One checkpoint write at a time per project. Without this, two clients that checkpoint at
+// the same moment read the same state.json and one of the two updates silently disappears.
+const chains = new Map();
+
+function serialize(key, fn) {
+  const previous = chains.get(key) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.catch(() => {}).then(() => {
+    if (chains.get(key) === tail) chains.delete(key);
+  });
+  chains.set(key, tail);
+  return run;
+}
+
+function humanAge(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours}h`;
+  return `${Math.round(hours / 24)}d`;
+}
+
+// What the next AI needs to know about the age of the handoff and about recent writers.
+function stateNotes(state) {
+  if (!state.updated_at) return [];
+  const age = Date.now() - Date.parse(state.updated_at);
+  if (!Number.isFinite(age)) return [];
+  const notes = [
+    `Checkpoint ${humanAge(age)} ago by ${state.updated_by || 'unknown'} (updated_at: ${state.updated_at}).`,
+  ];
+  if (age > config.staleHandoffHours * 3600_000) {
+    notes.push(
+      `This handoff is older than ${config.staleHandoffHours}h: check the files and the git state before trusting "Next".`,
+    );
+  } else if (age < config.lockTtlMs) {
+    notes.push(
+      'Recent checkpoint: if two AI clients are connected, let one finish instead of both editing.',
+    );
+  }
+  return notes;
+}
+
 // Work the previous AI did after its last checkpoint (or before it ever wrote one), taken from the audit log.
 // This is what makes a handoff survive an AI that ran out of tokens without saying goodbye.
 async function recentActivity(dir, since) {
@@ -174,7 +218,7 @@ export function registerProjectTools(server) {
     {
       title: 'Open project (handoff)',
       description:
-        'Call this first when you start on a project folder. One compact answer: the handoff left by the previous AI (goal, status, next steps, blockers), the board, the recent log, file/command activity since the last checkpoint, and git branch, commits and changes. Read-only.',
+        'Call this first when you start on a project folder. One compact answer: how old the handoff is and who wrote it, the handoff itself (goal, status, next steps, blockers), the board, the recent log, file/command activity since the last checkpoint, and git branch, commits and changes. Read-only. Keep updated_at: pass it as since to project_checkpoint to detect another AI writing in between.',
       inputSchema: {
         path: z.string().default('.').describe('Project folder.'),
         log_lines: z.number().int().min(0).max(50).default(8).describe('How many recent log lines to include.'),
@@ -195,6 +239,8 @@ export function registerProjectTools(server) {
       const activity = await recentActivity(dir, state.updated_at);
 
       const parts = [`# ${path.basename(dir)}${branch ? ` @ ${branch}` : ''}`];
+      const notes = stateNotes(state);
+      if (notes.length) parts.push(notes.join('\n'));
       parts.push(
         handoff || '(no handoff yet: call project_checkpoint after your first finished sub-task)',
       );
@@ -223,11 +269,18 @@ export function registerProjectTools(server) {
     {
       title: 'Save project checkpoint (handoff)',
       description:
-        'Save where the work stands so another AI (or you in a new chat) can continue. Call it after every finished sub-task, not only at the end: you may run out of tokens without warning. Writes .mymcp/ in the project folder and keeps it out of git through .git/info/exclude. Lists you omit are left as they were; next, blockers and tasks replace the old list when given.',
+        'Save where the work stands so another AI (or you in a new chat) can continue. Call it after every finished sub-task, not only at the end: you may run out of tokens without warning. Writes .mymcp/ in the project folder and keeps it out of git through .git/info/exclude. Lists you omit are left as they were; next, blockers and tasks replace the old list when given. Pass since with the updated_at from project_open to refuse a checkpoint when another AI wrote in between.',
       inputSchema: {
         path: z.string().default('.').describe('Project folder.'),
         summary: z.string().min(3).max(400).describe('One line: what you just did.'),
         agent: z.string().max(60).default('ai').describe('Who you are, e.g. "claude-web", "chatgpt", "gemini".'),
+        since: z
+          .string()
+          .max(40)
+          .optional()
+          .describe(
+            'Optional optimistic check: the updated_at value you saw in project_open. If the handoff changed since then, the checkpoint is refused so you can re-read it.',
+          ),
         goal: z.string().max(600).optional().describe('What the project or current job is for.'),
         status: z.string().max(600).optional().describe('Overall state right now.'),
         run: z.string().max(400).optional().describe('How to run or test it.'),
@@ -253,21 +306,44 @@ export function registerProjectTools(server) {
       const store = resolveInside(path.join(dir, STORE));
       await fsp.mkdir(store, { recursive: true });
 
-      const state = mergeState(await loadState(store), input);
-      const handoff = renderHandoff(path.basename(dir), state);
-      await writeAtomic(path.join(store, 'state.json'), JSON.stringify(state, null, 2));
-      await writeAtomic(path.join(store, 'HANDOFF.md'), handoff);
-      if (state.tasks?.length) await writeAtomic(path.join(store, 'board.md'), renderBoard(state.tasks));
+      // Serialize read-merge-write per project so two simultaneous checkpoints cannot lose one.
+      return serialize(dir, async () => {
+        const previous = await loadState(store);
 
-      const logFile = path.join(store, 'log.md');
-      const logLines = (await readText(logFile)).split('\n').filter(Boolean);
-      logLines.push(`${state.updated_at.slice(0, 16).replace('T', ' ')}Z | ${input.agent} | ${state.last}`);
-      await writeAtomic(logFile, `${logLines.slice(-MAX_LOG_LINES).join('\n')}\n`);
+        if (input.since && previous.updated_at && input.since !== previous.updated_at) {
+          throw new Error(
+            `handoff changed since you opened it (you saw ${input.since}; now ${previous.updated_at} by ${previous.updated_by || 'unknown'}). Call project_open again and redo this checkpoint.`,
+          );
+        }
 
-      const excluded = await ensureExcluded(dir);
-      return ok(
-        `checkpoint saved: ${toRelative(store)}/HANDOFF.md (${Buffer.byteLength(handoff)} bytes); git-exclude: ${excluded ? 'yes, .mymcp/ will not be committed' : 'n/a (not a git repository)'}`,
-      );
+        const notes = [];
+        if (previous.updated_at && previous.updated_by && previous.updated_by !== input.agent) {
+          const age = Date.now() - Date.parse(previous.updated_at);
+          if (Number.isFinite(age) && age < config.lockTtlMs) {
+            notes.push(
+              `warning: ${previous.updated_by} checkpointed ${humanAge(age)} ago; if you are both working, stop and let one finish.`,
+            );
+          }
+        }
+
+        const state = mergeState(previous, input);
+        const handoff = renderHandoff(path.basename(dir), state);
+        await writeAtomic(path.join(store, 'state.json'), JSON.stringify(state, null, 2));
+        await writeAtomic(path.join(store, 'HANDOFF.md'), handoff);
+        if (state.tasks?.length) await writeAtomic(path.join(store, 'board.md'), renderBoard(state.tasks));
+
+        const logFile = path.join(store, 'log.md');
+        const logLines = (await readText(logFile)).split('\n').filter(Boolean);
+        logLines.push(`${state.updated_at.slice(0, 16).replace('T', ' ')}Z | ${input.agent} | ${state.last}`);
+        await writeAtomic(logFile, `${logLines.slice(-MAX_LOG_LINES).join('\n')}\n`);
+
+        const excluded = await ensureExcluded(dir);
+        const lines = [
+          `checkpoint saved: ${toRelative(store)}/HANDOFF.md (${Buffer.byteLength(handoff)} bytes); updated_at: ${state.updated_at}; git-exclude: ${excluded ? 'yes, .mymcp/ will not be committed' : 'n/a (not a git repository)'}`,
+          ...notes,
+        ];
+        return ok(lines.join('\n'));
+      });
     }),
   );
 }

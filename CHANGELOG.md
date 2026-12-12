@@ -2,6 +2,27 @@
 
 All notable changes to PC MCP are documented here.
 
+## 0.5.2 - 2026-12-12
+
+### Added
+
+- CI (`.github/workflows/ci.yml`): `npm ci`, PowerShell and Node syntax checks, `test:v05`
+  on every push to `main` and every pull request.
+- `project_checkpoint` takes `since` (the `updated_at` from `project_open`). A checkpoint based
+  on an outdated handoff is refused, so another AI's state is never silently overwritten.
+- `project_open` reports how old the checkpoint is, who wrote it, and warns when it is older than
+  `MCP_STALE_HOURS` or when another agent wrote within `MCP_LOCK_TTL_MS`.
+
+### Changed
+
+- Checkpoints are serialized per project: two simultaneous writes can no longer read the same
+  `state.json` and lose one of them.
+- `fs_edit` backups are pruned: `MCP_BACKUP_KEEP` (default 10) per file, plus a hard cap on
+  `logs/backups`, so the folder no longer grows forever.
+- Log rotation names files with date and time and retries on a collision; before, a second
+  rotation on the same day failed silently and the log kept growing.
+- Version bumped to 0.5.2 and tagged for update/rollback.
+
 ## 0.5.1 - 2026-12-12
 
 ### Added

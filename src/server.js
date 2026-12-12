@@ -22,12 +22,19 @@ function rotateLogs() {
   for (const file of ['audit.jsonl', 'http.log']) {
     const full = path.join(config.logDir, file);
     try {
-      if (fs.statSync(full).size > maxBytes) {
-        const stamp = new Date().toISOString().slice(0, 10);
-        fs.renameSync(full, full.replace(/(\.jsonl|\.log)$/, `-${stamp}$1`));
+      if (fs.statSync(full).size <= maxBytes) continue;
+      // Include the time: two rotations on the same day must not collide, or the second
+      // rename fails and the log keeps growing past the cap.
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      const suffix = full.endsWith('.jsonl') ? '.jsonl' : '.log';
+      const base = full.slice(0, -suffix.length);
+      let target = `${base}-${stamp}${suffix}`;
+      for (let attempt = 2; fs.existsSync(target); attempt += 1) {
+        target = `${base}-${stamp}-${attempt}${suffix}`;
       }
-    } catch {
-      // File does not exist yet or is locked; nothing to do.
+      fs.renameSync(full, target);
+    } catch (error) {
+      auditSafe({ event: 'log_rotate_failed', file, error: error?.message ?? String(error) });
     }
   }
 }

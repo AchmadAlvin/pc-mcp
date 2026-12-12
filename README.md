@@ -139,6 +139,17 @@ Claude      -> project_open("X:/projects/app")   # goal, next steps, last action
 Checkpoint after **every** finished sub-task, not only at the end: an AI can hit its context limit
 without warning, and the next one only sees what was written down.
 
+The board also guards the handoff:
+
+- `project_open` reports how old the checkpoint is and who wrote it; a handoff older than
+  `MCP_STALE_HOURS` (default 12) is called out instead of being trusted blindly.
+- `project_checkpoint` accepts `since` (the `updated_at` value from `project_open`). If another AI
+  checkpointed in between, the write is refused and the model must re-read the project instead of
+  overwriting the newer state. Two simultaneous checkpoints are also serialized, so one cannot
+  silently replace the other.
+- The result warns when another agent checkpointed within `MCP_LOCK_TTL_MS` (default 2 minutes),
+  which is the signal that two clients are editing the same project at once.
+
 State lives in `<project>/.mymcp/` (`HANDOFF.md`, `board.md`, `log.md`, `state.json`). The folder is
 added to `.git/info/exclude`, a local file that is never committed or pushed, so the project's own
 repository and `.gitignore` stay untouched.
@@ -338,6 +349,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
 | `HOST` | `127.0.0.1` | Local bind address. Keep it on localhost. |
 | `PORT` | `8787` | Local HTTP port. |
 | `MCP_ROOT` | `./workspace` | Folder that `fs_*` tools may touch. |
+| `MCP_LOG_DIR` | `./logs` | Where audit, HTTP log and `fs_edit` backups are written. |
 | `MCP_MODE` | `restricted` | `restricted`, `standard` or `unrestricted`. See [Modes](#modes). |
 | `MCP_ENABLE_WRITE` | by mode | Override: write/edit/delete tools (`1`/`0`). |
 | `MCP_ENABLE_SHELL` | by mode | Override: `shell_run`. **Not sandboxed.** |
@@ -346,6 +358,9 @@ Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
 | `MCP_ALLOW_OUTSIDE_ROOT` | by mode | Override: let `fs_*` leave `MCP_ROOT`. |
 | `MCP_ALLOW_SECRETS` | by mode | Override: read `.env`, keys and credentials. |
 | `MCP_IMAGE_MAX_WIDTH` / `MCP_IMAGE_QUALITY` | `1568` / `75` | Screenshot width and JPEG quality. |
+| `MCP_LOCK_TTL_MS` | `120000` | A checkpoint newer than this (by another agent) adds a "two clients" warning. |
+| `MCP_STALE_HOURS` | `12` | `project_open` warns when the handoff is older than this. |
+| `MCP_BACKUP_KEEP` | `10` | `fs_edit` backups kept per file in `logs/backups`; older ones are pruned. |
 | `MCP_SHELL_TIMEOUT_MS` | `60000` | Default shell timeout (max 300000). |
 | `MCP_BROWSER_HEADLESS` | `0` | `0` = visible Chrome, `1` = headless. |
 | `MCP_BROWSER_PROFILE` | `%LOCALAPPDATA%\pc-mcp\browser-profile` | Separate Chrome profile. |

@@ -15,6 +15,7 @@ build/
 Thumbs.db
 .browser-profile/
 test-root/
+test-logs/
 .mymcp/
 workspace/*
 !workspace/.gitkeep

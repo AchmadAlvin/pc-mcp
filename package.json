@@ -1,6 +1,6 @@
 {
   "name": "pc-mcp",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "MCP server that gives a cloud AI agent controlled access to a Windows PC through one URL: files, PowerShell, git, browser automation, screenshots, PDF text and OCR, plus a per-project handoff board.",

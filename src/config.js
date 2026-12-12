@@ -58,7 +58,13 @@ export const config = {
   allowSecrets: effective.secrets,
   allowOutsideRoot: effective.outside,
   jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
-  logDir: path.join(projectRoot, 'logs'),
+  logDir: path.resolve(process.env.MCP_LOG_DIR || path.join(projectRoot, 'logs')),
+  // Concurrency hints for the handoff board: a checkpoint younger than this is treated as
+  // "someone may still be typing", and a handoff older than staleHandoffHours gets a warning.
+  lockTtlMs: numberFromEnv('MCP_LOCK_TTL_MS', 120_000),
+  staleHandoffHours: numberFromEnv('MCP_STALE_HOURS', 12),
+  // fs_edit keeps this many backups per file; older ones are pruned to keep logs/ bounded.
+  backupKeep: Math.max(1, Math.floor(numberFromEnv('MCP_BACKUP_KEEP', 10))),
   writeEnabled: effective.write,
   shellEnabled: effective.shell,
   browserEnabled: effective.browser,

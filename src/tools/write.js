@@ -114,7 +114,50 @@ async function backupFile(target, buffer) {
 
   await fsp.writeFile(path.join(dir, 'content.bin'), buffer);
   await fsp.writeFile(path.join(dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+  await pruneBackups();
   return id;
+}
+
+// Keep logs/backups bounded: at most MCP_BACKUP_KEEP backups per file (the newest ones that
+// fs_restore can still find) and a hard cap on the whole folder.
+async function pruneBackups() {
+  const entries = await fsp.readdir(BACKUP_ROOT, { withFileTypes: true }).catch(() => []);
+  const metas = [];
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const meta = JSON.parse(
+        await fsp.readFile(path.join(BACKUP_ROOT, entry.name, 'meta.json'), 'utf8'),
+      );
+      metas.push({ name: entry.name, path: String(meta.path ?? ''), created: String(meta.created ?? '') });
+    } catch {
+      // Ignore incomplete or foreign folders in the backup directory.
+    }
+  }
+
+  const byPath = new Map();
+  for (const meta of metas) {
+    if (!byPath.has(meta.path)) byPath.set(meta.path, []);
+    byPath.get(meta.path).push(meta);
+  }
+
+  const remove = new Set();
+  for (const list of byPath.values()) {
+    list.sort((left, right) => right.created.localeCompare(left.created));
+    for (const extra of list.slice(config.backupKeep)) remove.add(extra.name);
+  }
+
+  // Independent of per-file retention, never let the folder grow without limit.
+  const cap = config.backupKeep * 30;
+  const remaining = metas
+    .filter((meta) => !remove.has(meta.name))
+    .sort((left, right) => right.created.localeCompare(left.created));
+  for (const extra of remaining.slice(cap)) remove.add(extra.name);
+
+  for (const name of remove) {
+    await fsp.rm(path.join(BACKUP_ROOT, name), { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function readBackup(backupId) {
