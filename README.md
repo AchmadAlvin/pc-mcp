@@ -202,6 +202,12 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
    - `inline` — hosts that render MCP Apps UI (Claude, ChatGPT): the result carries the
      `ui://baton/grill-form` resource, the form renders **inside the chat**, and the human submits
      there. The inline form calls `grill_submit` through the host, which wakes this call.
+     Preferred on those hosts is their own native asking UI when the model has one (Claude:
+     `ask_user_input_v0` tapped buttons, 1–3 questions and 2–4 options per call; ChatGPT: native
+     radio/checkbox/input/textarea/slider components): `grill_ask` returns ready-made
+     `native_questions` batches and instructions for exactly that, and the tapped answers are
+     forwarded back through `grill_submit` under the original question ids. The MCP Apps form
+     and the link wizard remain as fallbacks.
    - `auto`/`link` — hosts without inline UI (Gemini): `grill_ask` opens the same form in the
      default browser on the PC (disable with `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and
      waits the same way; the `form_url` in the result is the fallback link. The hosted page is a

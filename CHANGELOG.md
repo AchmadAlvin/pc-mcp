@@ -19,7 +19,10 @@ All notable changes to PC MCP are documented here.
   a manual instruction when there is no opener. The hosted page is a one-question-per-screen
   wizard (Enter/Lanjut advances) whose choice/multi questions always include a custom
   "Lainnya" option; its link goes through a launcher page so the form tab closes itself and
-  focus returns to the exact chat tab. Sessions persist in `logs/grill-sessions/` with a
+  focus returns to the exact chat tab. `grill_ask` also returns ready-made `native_questions`
+  batches plus rendering instructions so hosts with their own asking UI (Claude
+  `ask_user_input_v0`, ChatGPT native radio/checkbox/input/textarea/slider components) render
+  the questions natively and forward tapped answers through `grill_submit`. Sessions persist in `logs/grill-sessions/` with a
   per-session token (hash only, masked in the HTTP log) and expire after `MCP_GRILL_TTL_MS`
   (default 24h). Write-enabled modes only. Diagnosed from real client handshakes: Gemini declares
   `roots` + `sampling` (no elicitation), so the hosted page is its fallback; a probe that recorded

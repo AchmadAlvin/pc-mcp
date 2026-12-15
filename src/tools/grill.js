@@ -217,6 +217,25 @@ async function waitForAnswers(sessionId, timeoutMs, signal) {
   });
 }
 
+// Questions reshaped for host-native asking tools (Claude ask_user_input_v0 takes
+// 1-3 questions with 2-4 options each; ChatGPT renders components from the same data).
+// Text/textarea/scale questions are left out: the model asks those itself.
+function nativeBatches(questions) {
+  const selectable = questions.filter((q) => q.type === 'choice' || q.type === 'multi');
+  const batches = [];
+  for (let i = 0; i < selectable.length; i += 3) {
+    batches.push(
+      selectable.slice(i, i + 3).map((q) => ({
+        id: q.id,
+        question: q.prompt,
+        type: q.type === 'choice' ? 'single_select' : 'multi_select',
+        options: [...(q.options ?? [])],
+      })),
+    );
+  }
+  return batches;
+}
+
 function resultPayload(session, { openedLocalBrowser = false, surface = 'auto' } = {}) {
   const payload = {
     status: session.status,
@@ -240,14 +259,25 @@ function resultPayload(session, { openedLocalBrowser = false, surface = 'auto' }
     payload.instruction = 'This grill session expired before the human answered. Create a new one with grill_ask if you still need answers.';
   } else {
     payload.form_url = formUrl(session);
+    payload.native_questions = nativeBatches(session.questions);
+    payload.native_instruction =
+      'If your host offers a native interactive asking tool, render the questions with it instead of any form page: ' +
+      'Claude (claude.ai/app): call ask_user_input_v0 once per batch in native_questions (max 3 questions, max 4 options per call; ' +
+      'split larger option sets across successive calls and mention the remaining options in text). ' +
+      'ChatGPT: render choice as radio-group, multi as checkbox, text as input, textarea as textarea, scale as slider. ' +
+      'Preserve the question ids. Tapped answers arrive as the next user message, not a tool result: forward them with ' +
+      'grill_submit(session_id, answers) using the original ids, then grill_result(session_id). ' +
+      'Text/textarea/scale questions are not in native_questions: ask those yourself in text (or slider where supported).';
     payload.instruction = surface === 'inline'
-      ? 'The form is rendered inline in this chat. Ask the user to answer and submit it there; the form also nudges this chat after submitting where the host supports it. ' +
+      ? 'The form may also be rendered inline in this chat. Prefer your host native interactive asking tool when you have one (see native_instruction); otherwise ask the user to answer and submit the inline form (it also nudges this chat after submitting where the host supports it). ' +
         'Then call grill_result with this session_id to fetch the answers (or grill_result without session_id for the latest session).'
       : openedLocalBrowser
         ? 'The form was opened in a browser window on the user PC, but nobody submitted within wait_seconds. ' +
+          'If you actually have a native asking tool (ask_user_input_v0 / ChatGPT components), prefer it over the pop-up. ' +
           'Give form_url to the user as a fallback; when they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
           'If this call was cut off on your side, grill_result without session_id fetches the latest session.'
-        : 'Give form_url to the user and ask them to open it, answer, and submit. ' +
+        : 'First check for a native interactive asking tool (ask_user_input_v0 batches in native_questions, or ChatGPT native components) and prefer it; forward tapped answers via grill_submit. ' +
+          'Otherwise give form_url to the user and ask them to open it, answer, and submit. ' +
           'When they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
           'If they reply before submitting, call grill_result with wait_seconds to wait for their submission. ' +
           'If this call was cut off on your side, grill_result without session_id fetches the latest session.';
@@ -485,7 +515,7 @@ export function registerGrillTools(server) {
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there: the form appears in the chat and this call returns at once (status pending); after the user submits in the form, fetch the answers with grill_result. Pass wait_seconds > 0 only to block this call for the submission instead. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
+        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there: the form appears in the chat and this call returns at once (status pending); after the user submits in the form, fetch the answers with grill_result. Pass wait_seconds > 0 only to block this call for the submission instead. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session. RENDERING: prefer your host native interactive asking UI over any form page when you have one - Claude (claude.ai/app): ask_user_input_v0 (1-3 questions per call, 2-4 options each, types single_select/multi_select/rank_priorities; the result carries ready-made native_questions batches, split larger option sets across successive calls); ChatGPT: render choice as radio-group, multi as checkbox, text as input, textarea as textarea, scale as slider. Preserve question ids; tapped answers arrive as the next user message, so forward them with grill_submit(session_id, answers) using the original ids, then grill_result. If your host has no native asking tool (Gemini, Claude Code), fall back to the inline form / form_url / plain text questions.',
       _meta: { ui: { resourceUri: GRILL_UI_URI } },
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
@@ -543,7 +573,7 @@ export function registerGrillTools(server) {
     {
       title: 'Submit grill answers (inline UI)',
       description:
-        'Store the human answers for a grill session created by grill_ask. The inline MCP Apps form calls this through the host when the human submits in chat; it wakes the waiting grill_ask call, which then returns the answers to the model. answers maps question id to a string, string array (multi), or number (scale).',
+        'Store the human answers for a grill session created by grill_ask. The inline MCP Apps form calls this through the host when the human submits in chat; it wakes the waiting grill_ask call, which then returns the answers to the model. Also call this to forward answers the user gave through your host native asking UI (e.g. tapped options from ask_user_input_v0, or ChatGPT native components), mapping them by the original question ids from grill_ask. answers maps question id to a string, string array (multi), or number (scale).',
       inputSchema: {
         session_id: z.string().min(1).max(80).describe('The session_id returned by grill_ask.'),
         answers: z.looseObject({}).describe('Question id -> answer value (string, number, or string array).'),
@@ -565,7 +595,7 @@ export function registerGrillTools(server) {
     {
       title: 'Fetch grill answers',
       description:
-        'Fetch the answers for a grill_ask session. Call this when the human says they are done (e.g. "lanjut"). Returns status "answered" with the answers, "pending" with form_url while waiting, or "expired". session_id is optional: omit it to fetch the most recent session — use that when a grill_ask call was cut off by your client timeout and you no longer have its result. By default it waits up to wait_seconds for the human to submit the form, so if they replied before answering, their submission completes this call and you continue automatically.',
+        'Fetch the answers for a grill_ask session. Call this when the human says they are done (e.g. "lanjut"). Returns status "answered" with the answers, "pending" with form_url while waiting, or "expired". session_id is optional: omit it to fetch the most recent session — use that when a grill_ask call was cut off by your client timeout and you no longer have its result. By default it waits up to wait_seconds for the human to submit the form, so if they replied before answering, their submission completes this call and you continue automatically. If the session is still pending and further questions remain, ask the next batch the same way (native tool if available) and grill_submit again.',
       inputSchema: {
         session_id: z.string().min(1).max(80).optional().describe('The session_id returned by grill_ask. Omit to fetch the latest session.'),
         wait_seconds: z

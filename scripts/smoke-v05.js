@@ -374,6 +374,40 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     structured?.status === 'pending' && Array.isArray(structured?.questions) && structured.questions[0]?.id === 'scq',
     JSON.stringify(structured).slice(0, 200),
   );
+  const nativeCall = await api.rpc('tools/call', {
+    name: 'grill_ask',
+    arguments: {
+      surface: 'inline',
+      wait_seconds: 0,
+      questions: [
+        { id: 'n1', prompt: 'Pilih satu', type: 'choice', options: ['A', 'B'], required: true },
+        { id: 'n2', prompt: 'Pilih banyak', type: 'multi', options: ['X', 'Y', 'Z'] },
+        { id: 'n3', prompt: 'Tulis bebas', type: 'text' },
+        { id: 'n4', prompt: 'Skor', type: 'scale', min: 1, max: 5 },
+        { id: 'n5', prompt: 'Pilih lagi', type: 'choice', options: ['C', 'D'] },
+        { id: 'n6', prompt: 'Terakhir', type: 'choice', options: ['E', 'F'] },
+      ],
+    },
+  });
+  const native = nativeCall.body?.result?.structuredContent;
+  const flatNative = (native?.native_questions ?? []).flat();
+  check(
+    'native_questions map choice/multi and exclude text/scale',
+    JSON.stringify(flatNative.map((q) => q.id)) === JSON.stringify(['n1', 'n2', 'n5', 'n6']) &&
+      flatNative[0]?.type === 'single_select' &&
+      flatNative[1]?.type === 'multi_select',
+    JSON.stringify(native?.native_questions).slice(0, 300),
+  );
+  check(
+    'native batches respect max 3 questions per ask_user_input_v0 call',
+    Array.isArray(native?.native_questions) && native.native_questions.length === 2 && native.native_questions.every((b) => b.length >= 1 && b.length <= 3),
+    JSON.stringify(native?.native_questions).slice(0, 200),
+  );
+  check(
+    'payload instructs native rendering via ask_user_input_v0',
+    String(native?.native_instruction ?? '').includes('ask_user_input_v0') && String(native?.instruction ?? '').includes('native'),
+    String(native?.instruction ?? '').slice(0, 200),
+  );
 
   // Waiting path: grill_result blocks until the form is submitted, then returns the answers.
   const waitingCall = await api.call('grill_ask', {
