@@ -130,7 +130,7 @@ await run('restricted', 0, { MCP_MODE: 'restricted' }, async ({ health, api }) =
   check('healthz reports mode', health.mode === 'restricted', JSON.stringify(health));
   check('instructions state the mode', /Mode: restricted\./.test(init.body?.result?.instructions ?? ''));
   check('read tools present', has(list, 'ping', 'capabilities', 'fs_read', 'fs_list', 'code_search', 'git_status', 'project_open'), list.join(','));
-  check('no write/shell/browser/screen tools', lacks(list, 'fs_write', 'fs_edit', 'fs_delete', 'git_commit', 'shell_run', 'browser_open', 'screen_capture', 'project_checkpoint', 'grill_ask', 'grill_result'), list.join(','));
+  check('no write/shell/browser/screen tools', lacks(list, 'fs_write', 'fs_edit', 'fs_delete', 'git_commit', 'shell_run', 'browser_open', 'screen_capture', 'project_checkpoint', 'grill_ask', 'grill_result', 'grill_submit'), list.join(','));
   check('swarm tools are gone', !list.some((name) => name.startsWith('swarm_')));
   const caps = JSON.parse((await api.call('capabilities')).text);
   check('capabilities.tools equals tools/list', JSON.stringify(caps.tools) === JSON.stringify([...list].sort()), JSON.stringify(caps.tools));
@@ -271,7 +271,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   check('screen_capture is not callable in standard mode', !shot.ok);
 
   // --- grill: hosted form page, submit, then fetch (and wait) -----------------------------------
-  check('grill tools present', has(list, 'grill_ask', 'grill_result'), list.join(','));
+  check('grill tools present', has(list, 'grill_ask', 'grill_result', 'grill_submit'), list.join(','));
 
   const pendingCall = await api.call('grill_ask', {
     title: 'Grill test',
@@ -326,12 +326,42 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
 
   const doneHtml = await (await fetch(`http://127.0.0.1:${port}/grill/${formToken}`)).text();
   check('grill form becomes a done page after submit', doneHtml.includes('Jawaban tersimpan'), doneHtml.slice(0, 200));
+  check(
+    'done page closes itself back to Gemini',
+    doneHtml.includes('window.close') && doneHtml.includes('gemini.google.com'),
+    doneHtml.slice(-300),
+  );
 
   const fetched = await api.call('grill_result', { session_id: pending.session_id, wait_seconds: 0 });
   check(
     'grill_result returns the answers',
     fetched.ok && /"status":"answered"/.test(fetched.text) && fetched.text.includes('ship the demo') && fetched.text.includes('cepat'),
     fetched.text,
+  );
+
+  // --- MCP Apps UI: resource + tool meta, structured content, inline submit ---------------------
+  const listRaw = await api.rpc('tools/list');
+  const askTool = (listRaw.body?.result?.tools ?? []).find((entry) => entry.name === 'grill_ask');
+  check('grill_ask advertises the MCP Apps UI resource', askTool?._meta?.ui?.resourceUri === 'ui://baton/grill-form', JSON.stringify(askTool?._meta));
+  const resources = await api.rpc('resources/list');
+  const uiResource = (resources.body?.result?.resources ?? []).find((entry) => entry.uri === 'ui://baton/grill-form');
+  check('grill UI resource listed with mcp-app mime type', uiResource?.mimeType === 'text/html;profile=mcp-app', JSON.stringify(uiResource));
+  const uiRead = await api.rpc('resources/read', { uri: 'ui://baton/grill-form' });
+  const uiText = uiRead.body?.result?.contents?.[0]?.text ?? '';
+  check(
+    'grill UI html submits via grill_submit',
+    uiRead.body?.result?.contents?.[0]?.mimeType === 'text/html;profile=mcp-app' && uiText.includes('grill_submit'),
+    uiText.slice(0, 120),
+  );
+  const structuredCall = await api.rpc('tools/call', {
+    name: 'grill_ask',
+    arguments: { wait_seconds: 0, surface: 'inline', questions: [{ id: 'scq', prompt: 'Structured?', type: 'text' }] },
+  });
+  const structured = structuredCall.body?.result?.structuredContent;
+  check(
+    'grill_ask returns structuredContent with questions',
+    structured?.status === 'pending' && Array.isArray(structured?.questions) && structured.questions[0]?.id === 'scq',
+    JSON.stringify(structured).slice(0, 200),
   );
 
   // Waiting path: grill_result blocks until the form is submitted, then returns the answers.
@@ -398,6 +428,47 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     'grill_ask waits for the submission and returns it',
     askWaited.ok && /"status":"answered"/.test(askWaited.text) && askWaited.text.includes('"ya"'),
     askWaited.text,
+  );
+
+  // Inline surface: grill_ask waits while answers arrive through grill_submit (what the
+  // MCP Apps form in Claude/ChatGPT does through its host bridge).
+  const inlineStartedAt = Date.now() - 5000;
+  const inlineAsk = api.call('grill_ask', {
+    surface: 'inline',
+    wait_seconds: 10,
+    questions: [{ id: 'inlineq', prompt: 'Setuju inline?', type: 'choice', options: ['ya', 'tidak'], required: true }],
+  });
+  let inlineId = '';
+  for (let attempt = 0; attempt < 25 && !inlineId; attempt += 1) {
+    await sleep(200);
+    const files = await fs.readdir(path.join(root, 'test-logs', 'grill-sessions')).catch(() => []);
+    let newest = null;
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const stored = JSON.parse(await fs.readFile(path.join(root, 'test-logs', 'grill-sessions', file), 'utf8'));
+        if (
+          stored.status === 'pending' &&
+          stored.questions?.[0]?.id === 'inlineq' &&
+          Date.parse(stored.created_at ?? '') >= inlineStartedAt &&
+          (!newest || stored.created_at > newest.created_at)
+        ) {
+          newest = stored;
+        }
+      } catch {
+        // not yet written
+      }
+    }
+    if (newest) inlineId = newest.id;
+  }
+  check('inline grill session is stored', !!inlineId);
+  const inlineSubmitted = await api.call('grill_submit', { session_id: inlineId, answers: { inlineq: 'ya' } });
+  check('grill_submit stores the answers', inlineSubmitted.ok && /"status":"answered"/.test(inlineSubmitted.text), inlineSubmitted.text);
+  const inlineResult = await inlineAsk;
+  check(
+    'inline grill_ask returns answered in the same call',
+    inlineResult.ok && /"status":"answered"/.test(inlineResult.text) && inlineResult.text.includes('"ya"'),
+    inlineResult.text,
   );
 
   const wrongToken = await fetch(`http://127.0.0.1:${port}/grill/${'x'.repeat(43)}`);

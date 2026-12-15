@@ -6,16 +6,19 @@ All notable changes to PC MCP are documented here.
 
 ### Added
 
-- Grill tools (`grill_ask` / `grill_result`) plus a hosted form page (`/grill/:token`): the model
-  composes structured questions (text, textarea, choice, multi, scale), the server renders a form,
-  and the human's answers come back through the tool calls. `grill_ask` opens the form in the PC's
-  default browser (`open_local`, disable with `MCP_GRILL_OPEN_LOCAL=0`) and then waits
-  (`wait_seconds`, default 100, max 110) for the submission, so the model continues in the same
-  turn; on timeout it returns `pending` + `form_url` and `grill_result` takes over (it can also
-  wait, default 60s). Sessions persist in `logs/grill-sessions/` with a
+- Grill tools (`grill_ask` / `grill_result` / `grill_submit`) plus a hosted form page
+  (`/grill/:token`): the model composes structured questions (text, textarea, choice, multi,
+  scale) and the human's answers come back through the tool calls. On MCP Apps hosts (Claude,
+  ChatGPT) the form renders inline in the chat (`surface='inline'`, resource
+  `ui://baton/grill-form`, submitted through the host via `grill_submit`); on hosts without
+  inline UI (Gemini) `grill_ask` opens the form in the PC's default browser
+  (`MCP_GRILL_OPEN_LOCAL=0` disables) and waits (`wait_seconds`, default 100, max 110), with the
+  `form_url` link as timeout fallback (`grill_result` can also wait, default 60s). After a
+  link submission the done page focuses the opener chat tab and closes itself, or navigates to
+  Gemini when there is no opener. Sessions persist in `logs/grill-sessions/` with a
   per-session token (hash only, masked in the HTTP log) and expire after `MCP_GRILL_TTL_MS`
   (default 24h). Write-enabled modes only. Diagnosed from real client handshakes: Gemini declares
-  `roots` + `sampling` (no elicitation), so the hosted page is the fallback; a probe that recorded
+  `roots` + `sampling` (no elicitation), so the hosted page is its fallback; a probe that recorded
   `initialize` payloads has been removed again.
 
 ## 0.5.2 - 2026-12-12

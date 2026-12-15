@@ -167,13 +167,20 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
 1. The AI composes sharp questions and calls `grill_ask(title, questions[])`. Each question is
    `text`, `textarea`, `choice` (one), `multi` (several) or `scale`, with optional `options`,
    `required` and `help`.
-2. `grill_ask` opens the form in the default browser on the PC (no chat round-trip; disable with
-   `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and then **waits** (`wait_seconds`, default
-   100, max 110) for the human to submit. The answers come back in the same tool call, so the AI
-   continues its turn automatically — the human never has to say anything in the chat.
-3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` (built
-   from `PUBLIC_HOST` when set) and the AI shows the link instead. Answers are stored server-side
-   in `logs/grill-sessions/` (they survive a restart) and are never put into the audit log.
+2. Where the form appears depends on the client (`surface`):
+   - `inline` — hosts that render MCP Apps UI (Claude, ChatGPT): the result carries the
+     `ui://baton/grill-form` resource, the form renders **inside the chat**, and the human submits
+     there. The inline form calls `grill_submit` through the host, which wakes this call.
+   - `auto`/`link` — hosts without inline UI (Gemini): `grill_ask` opens the same form in the
+     default browser on the PC (disable with `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and
+     waits the same way; the `form_url` in the result is the fallback link.
+   Either way the call **waits** (`wait_seconds`, default 100, max 110) and returns the answers
+   directly, so the AI continues its turn automatically — the human never has to say anything in
+   the chat. Answers are stored server-side in `logs/grill-sessions/` (they survive a restart)
+   and are never put into the audit log.
+3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` and the AI
+   shows the link instead. After submitting from that link, the done page focuses the Gemini tab
+   that opened it and closes itself (or navigates to Gemini when there is no opener tab).
 4. Fallback: the human opens the link (e.g. from a phone), answers later, returns to the chat and
    says they are done ("lanjut"). The AI calls `grill_result(session_id)`; if the human replied
    *before* submitting, `grill_result` waits up to `wait_seconds` (default 60) for the submission.

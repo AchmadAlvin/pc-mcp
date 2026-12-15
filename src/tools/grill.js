@@ -214,6 +214,8 @@ function resultPayload(session, { openedLocalBrowser = false } = {}) {
     session_id: session.id,
     expires_at: session.expires_at,
     opened_local_browser: openedLocalBrowser,
+    title: session.title,
+    questions: session.questions,
   };
   if (session.status === 'answered') {
     payload.answered_at = session.answered_at;
@@ -260,13 +262,196 @@ const questionSchema = z.object({
   max: z.number().int().optional().describe('Scale maximum (default 5).'),
 });
 
+const GRILL_UI_URI = 'ui://baton/grill-form';
+
+// Inline MCP Apps form for hosts that render UI in chat (Claude, ChatGPT). It speaks the
+// ext-apps postMessage bridge (plus ChatGPT's window.openai shim when present) and submits
+// answers by calling the grill_submit tool through the host, which wakes the waiting
+// grill_ask call. Clients without UI support just use the text result (form_url fallback).
+function grillUiHtml() {
+  const clientScript = `
+var state = null;
+var pending = {};
+var nextId = 1;
+var SPARKLE = ${JSON.stringify(SPARKLE_SVG)};
+var CHECK = ${JSON.stringify(CHECK_SVG)};
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function send(msg) { window.parent.postMessage(msg, '*'); }
+function resize() {
+  try {
+    send({ jsonrpc: '2.0', method: 'ui/notifications/resize', params: { height: Math.ceil(document.documentElement.scrollHeight || 0) } });
+  } catch (e) {}
+}
+function callTool(name, args) {
+  return new Promise(function (resolve, reject) {
+    var id = nextId++;
+    pending[id] = { resolve: resolve, reject: reject };
+    send({ jsonrpc: '2.0', id: id, method: 'tools/call', params: { name: name, arguments: args } });
+    setTimeout(function () {
+      if (pending[id]) { delete pending[id]; reject(new Error('timeout')); }
+    }, 20000);
+  });
+}
+function extract(params) {
+  if (!params) return null;
+  var sc = (params.tool && params.tool.structuredContent) || params.structuredContent || (params.result && params.result.structuredContent);
+  if (sc) return sc;
+  var content = (params.tool && params.tool.content) || params.content || [];
+  for (var i = 0; i < content.length; i++) {
+    if (content[i].type === 'text') { try { return JSON.parse(content[i].text); } catch (e) {} }
+  }
+  return null;
+}
+window.addEventListener('message', function (ev) {
+  var m = ev.data;
+  if (!m || m.jsonrpc !== '2.0') return;
+  if (m.method === 'initialize' && m.id !== undefined) {
+    var proto = (m.params && m.params.protocolVersion) || '2025-11-25';
+    send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: proto, capabilities: { tools: {} }, appInfo: { name: 'baton-grill', version: '1.0.0' } } });
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    return;
+  }
+  if (m.method === 'ui/notifications/tool-result') {
+    var sc = extract(m.params);
+    if (sc) render(sc);
+    return;
+  }
+  if (m.id !== undefined && pending[m.id]) {
+    var p = pending[m.id];
+    delete pending[m.id];
+    if (m.error) p.reject(new Error(JSON.stringify(m.error)));
+    else p.resolve(m.result);
+  }
+});
+function fieldHtml(q) {
+  var reqMark = q.required ? ' <span class="req">*</span>' : '';
+  var help = q.help ? '<div class="help">' + esc(q.help) + '</div>' : '';
+  var field = '';
+  if (q.type === 'textarea') {
+    field = '<textarea name="' + esc(q.id) + '" rows="4"></textarea>';
+  } else if (q.type === 'choice' || q.type === 'multi') {
+    var inputType = q.type === 'choice' ? 'radio' : 'checkbox';
+    field = '<div class="opts">' + (q.options || []).map(function (option) {
+      return '<label class="opt"><input type="' + inputType + '" name="' + esc(q.id) + '" value="' + esc(option) + '"><span>' + esc(option) + '</span></label>';
+    }).join('') + '</div>';
+  } else if (q.type === 'scale') {
+    var marks = '';
+    for (var mark = q.min || 1; mark <= (q.max || 5); mark++) {
+      marks += '<label class="opt"><input type="radio" name="' + esc(q.id) + '" value="' + mark + '"><span>' + mark + '</span></label>';
+    }
+    field = '<div class="opts scale">' + marks + '</div>';
+  } else {
+    field = '<input type="text" name="' + esc(q.id) + '">';
+  }
+  return '<fieldset><legend>' + esc(q.prompt) + reqMark + '</legend>' + help + field + '</fieldset>';
+}
+function render(sc) {
+  state = sc;
+  var root = document.getElementById('ui-root');
+  if (!sc || !sc.questions) { root.innerHTML = '<p class="muted">Menunggu pertanyaan…</p>'; return; }
+  if (sc.status === 'answered') { showDone(); return; }
+  var html = '<div class="head">' + SPARKLE + '<h1>' + esc(sc.title || 'Grill') + '</h1></div>';
+  if (sc.context) html += '<p class="context">' + esc(sc.context) + '</p>';
+  html += '<form id="gform">';
+  sc.questions.forEach(function (q) { html += fieldHtml(q); });
+  html += '<div class="actions"><button type="submit">Kirim jawaban</button></div></form>';
+  html += '<p class="foot">Jawabanmu langsung diteruskan ke AI di chat ini.</p>';
+  root.innerHTML = html;
+  document.getElementById('gform').addEventListener('submit', onSubmit);
+  resize();
+}
+function showDone() {
+  document.getElementById('ui-root').innerHTML =
+    '<div class="done">' + CHECK + '<h1>Jawaban tersimpan</h1><p>Jawaban ini langsung diteruskan ke AI di chat ini.</p></div>';
+  resize();
+}
+function showError(text) {
+  var old = document.getElementById('gerror');
+  if (old) old.remove();
+  var box = document.createElement('div');
+  box.className = 'error';
+  box.id = 'gerror';
+  box.textContent = text;
+  var form = document.getElementById('gform');
+  if (form) form.parentNode.insertBefore(box, form);
+  resize();
+}
+async function onSubmit(ev) {
+  ev.preventDefault();
+  if (!state || !state.session_id) return;
+  var fd = new FormData(ev.target);
+  var answers = {};
+  var missing = [];
+  state.questions.forEach(function (q) {
+    var values = fd.getAll(q.id);
+    if (q.type === 'multi') {
+      if (values.length) answers[q.id] = values;
+      else if (q.required) missing.push(q.prompt);
+    } else if (q.type === 'scale') {
+      if (values.length && values[0] !== '') answers[q.id] = Number(values[0]);
+      else if (q.required) missing.push(q.prompt);
+    } else {
+      var text = String(values[0] || '').trim();
+      if (text) answers[q.id] = text;
+      else if (q.required) missing.push(q.prompt);
+    }
+  });
+  if (missing.length) { showError('Belum dijawab: ' + missing.join(', ')); return; }
+  try {
+    if (window.openai && typeof window.openai.callTool === 'function') {
+      await window.openai.callTool('grill_submit', { session_id: state.session_id, answers: answers });
+    } else {
+      await callTool('grill_submit', { session_id: state.session_id, answers: answers });
+    }
+    showDone();
+  } catch (e) {
+    showError('Gagal mengirim jawaban. Coba lagi.');
+  }
+}
+window.addEventListener('load', function () {
+  if (window.openai && window.openai.toolOutput) {
+    var sc = window.openai.toolOutput.structuredContent || extract(window.openai.toolOutput);
+    if (sc) render(sc);
+  }
+  resize();
+});
+`;
+  return [
+    '<!doctype html>',
+    '<html lang="id"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>Grill</title><style>' + PAGE_CSS + '\nmain { padding: 20px 8px 12px; }\n.muted { color: var(--muted); }</style></head><body>',
+    '<main id="ui-root"><p class="muted">Memuat form…</p></main>',
+    '<script>' + clientScript + '</script>',
+    '</body></html>',
+  ].join('\n');
+}
+
 export function registerGrillTools(server) {
+  // Inline form for MCP Apps hosts (Claude, ChatGPT). Clients without UI support ignore it
+  // and use the text result / form_url fallback instead.
+  server.registerResource(
+    'grill-form',
+    GRILL_UI_URI,
+    {
+      mimeType: 'text/html;profile=mcp-app',
+      description: 'Inline grill form rendered by MCP Apps hosts. Submits answers via the grill_submit tool.',
+      _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true } },
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: 'text/html;profile=mcp-app', text: grillUiHtml() }],
+    }),
+  );
+
   server.registerTool(
     'grill_ask',
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human through a hosted form page, for clients that cannot show interactive questions natively. You compose the questions[]. By default this opens the form in a browser window on the user PC and then WAITS (wait_seconds, default 100) for the human to submit; their answers are returned directly so you continue in the same turn and the user never has to say anything. If nobody answers in time it returns status "pending" plus form_url: give the link to the user, and call grill_result(session_id) when they say they are done. Pass open_local=false to skip the browser window, or wait_seconds=0 to return the link immediately. The form link expires after MCP_GRILL_TTL_MS (default 24h).',
+        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there, and this call WAITS (wait_seconds, default 100) for the in-chat submission, returning the answers directly. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h).',
+      _meta: { ui: { resourceUri: GRILL_UI_URI } },
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
         context: z.string().max(2000).optional().describe('Optional paragraph shown above the questions.'),
@@ -286,14 +471,18 @@ export function registerGrillTools(server) {
         open_local: z
           .boolean()
           .default(true)
-          .describe('Open the form in the default browser on the user PC before waiting, so the human can answer while this call blocks. Set false to only return form_url.'),
+          .describe('Open the form in the default browser on the user PC before waiting, so the human can answer while this call blocks. Set false to only return form_url. Ignored when surface is \'inline\'.'),
+        surface: z
+          .enum(['auto', 'inline', 'link'])
+          .default('auto')
+          .describe("Where the form is shown. 'inline' = MCP Apps UI inside the chat (Claude/ChatGPT; no browser pop-up, waits for the in-chat submission). 'auto'/'link' = local browser pop-up + wait, with form_url as fallback (Gemini)."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     tool('grill_ask', async (input, extra) => {
       const session = await createSession(input);
       let openedLocalBrowser = false;
-      if (input.open_local !== false && config.grillOpenLocal) {
+      if (input.surface !== 'inline' && input.open_local !== false && config.grillOpenLocal) {
         try {
           await openLocalBrowser(formUrl(session));
           openedLocalBrowser = true;
@@ -301,12 +490,38 @@ export function registerGrillTools(server) {
           openedLocalBrowser = false;
         }
       }
-      // Waiting only makes sense once the human can actually see the form: either the local
-      // browser opened, or the model explicitly asked to wait (e.g. it already showed the link).
+      // Waiting only makes sense once the human can actually see the form: inline UI in chat,
+      // the local browser opened, or the model explicitly asked to wait.
       let waitSeconds = input.wait_seconds ?? 100;
-      if (!openedLocalBrowser && input.wait_seconds === undefined) waitSeconds = 0;
+      if (!openedLocalBrowser && input.surface !== 'inline' && input.wait_seconds === undefined) waitSeconds = 0;
       const current = await waitAndLoad(session, waitSeconds, extra?.signal);
-      return json(resultPayload(current, { openedLocalBrowser }));
+      const payload = resultPayload(current, { openedLocalBrowser });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        structuredContent: payload,
+      };
+    }),
+  );
+
+  server.registerTool(
+    'grill_submit',
+    {
+      title: 'Submit grill answers (inline UI)',
+      description:
+        'Store the human answers for a grill session created by grill_ask. The inline MCP Apps form calls this through the host when the human submits in chat; it wakes the waiting grill_ask call, which then returns the answers to the model. answers maps question id to a string, string array (multi), or number (scale).',
+      inputSchema: {
+        session_id: z.string().min(1).max(80).describe('The session_id returned by grill_ask.'),
+        answers: z.record(z.string(), z.unknown()).describe('Question id -> answer value.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    tool('grill_submit', async (input) => {
+      const session = await loadSession(input.session_id);
+      if (!session) throw new Error(`unknown grill session "${input.session_id}".`);
+      const result = await applyAnswersToSession(session, { answers: input.answers ?? {} });
+      if (result.code === 410) return json({ status: 'expired', session_id: session.id });
+      if (result.code === 400) return json({ status: 'invalid', session_id: session.id, errors: result.errors });
+      return json({ status: 'answered', session_id: session.id, already: result.alreadyAnswered === true });
     }),
   );
 
@@ -422,6 +637,8 @@ const PAGE_CSS = `
   .done { text-align: center; padding-top: 56px; }
   .done h1 { font-size: 24px; margin-top: 20px; }
   .done p { color: var(--muted); max-width: 440px; margin: 12px auto 0; line-height: 1.65; }
+  .done a { color: var(--accent); font-weight: 500; text-decoration: none; }
+  .done a:hover { text-decoration: underline; }
   @media (max-width: 560px) {
     main { padding: 28px 18px 48px; }
     h1 { font-size: 23px; }
@@ -509,10 +726,32 @@ export function renderGrillFormPage(session, token, { error = null, values = {} 
 }
 
 export function renderGrillDonePage(session) {
+  // After submitting from the Gemini link flow, bring the user back: focus the opener tab
+  // (the Gemini chat that opened this one) and close this tab. Browsers only allow closing
+  // script-opened tabs, so when there is no opener (e.g. the pop-opened browser) navigate
+  // this tab to Gemini instead, and always show a manual fallback link.
+  const returnScript = [
+    '<script>(function () {',
+    '  var fallback = document.getElementById("return-fallback");',
+    '  function showFallback() { if (fallback) fallback.hidden = false; }',
+    '  var opener = null;',
+    '  try { opener = window.opener; } catch (e) {}',
+    '  if (opener && !opener.closed) {',
+    '    try { opener.focus(); } catch (e) {}',
+    '    setTimeout(function () { window.close(); }, 350);',
+    '    setTimeout(function () { if (!window.closed) showFallback(); }, 1000);',
+    '  } else {',
+    '    setTimeout(function () { window.location.replace("https://gemini.google.com/"); }, 1200);',
+    '    setTimeout(showFallback, 3000);',
+    '  }',
+    '})();</script>',
+  ].join('\n');
   const body = [
     `<div class="done">${CHECK_SVG}`,
     '<h1>Jawaban tersimpan</h1>',
-    `<p>Terkirim ${escapeHtml(session.answered_at ?? '')}. Jawaban ini langsung diteruskan ke AI, jadi kamu bisa menutup halaman ini dan kembali ke chat.</p></div>`,
+    `<p>Terkirim ${escapeHtml(session.answered_at ?? '')}. Jawaban ini langsung diteruskan ke AI, jadi kamu bisa menutup halaman ini dan kembali ke chat.</p>`,
+    '<p id="return-fallback" hidden>Tab ini tidak bisa ditutup otomatis. <a href="https://gemini.google.com/" target="_self">Buka Gemini</a> dan lanjutkan di sana.</p></div>',
+    returnScript,
   ].join('\n');
   return pageShell(session.title, body);
 }
@@ -565,17 +804,23 @@ function validateAnswers(session, body) {
   return { answers, errors };
 }
 
-export async function submitGrillAnswers(token, body) {
-  const session = await getGrillSessionByToken(token);
-  if (!session) return { code: 404 };
-  if (session.status === 'answered') return { code: 200, session, alreadyAnswered: true };
-  if (isGrillExpired(session)) return { code: 410, session };
+export async function applyAnswersToSession(session, body) {
+  if (session.status === 'answered') return { code: 200, alreadyAnswered: true };
+  if (isGrillExpired(session)) return { code: 410 };
   const { answers, errors } = validateAnswers(session, body);
-  if (errors.length) return { code: 400, session, errors, values: body ?? {} };
+  if (errors.length) return { code: 400, errors };
   session.status = 'answered';
   session.answers = answers;
   session.answered_at = new Date().toISOString();
   await saveSession(session);
   notifyWaiters(session.id);
-  return { code: 200, session };
+  return { code: 200 };
+}
+
+export async function submitGrillAnswers(token, body) {
+  const session = await getGrillSessionByToken(token);
+  if (!session) return { code: 404 };
+  const result = await applyAnswersToSession(session, body);
+  if (result.code === 400) return { ...result, session, values: body ?? {} };
+  return { ...result, session };
 }
