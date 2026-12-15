@@ -328,7 +328,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   check('grill form becomes a done page after submit', doneHtml.includes('Jawaban tersimpan'), doneHtml.slice(0, 200));
   check(
     'done page closes itself back to Gemini',
-    doneHtml.includes('window.close') && doneHtml.includes('gemini.google.com'),
+    doneHtml.includes('window.close') && doneHtml.includes('gemini.google.com') && !doneHtml.includes('location.replace'),
     doneHtml.slice(-300),
   );
 
@@ -470,6 +470,42 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     inlineResult.ok && /"status":"answered"/.test(inlineResult.text) && inlineResult.text.includes('"ya"'),
     inlineResult.text,
   );
+
+  // Per-project save: answers land in <project>/.mymcp/grill/ and survive the session store.
+  const savedAsk = await api.call('grill_ask', {
+    path: 'handoff-demo',
+    agent: 'gemini',
+    title: 'Grill tujuan',
+    wait_seconds: 0,
+    open_local: false,
+    questions: [{ id: 'dest', prompt: 'Tujuan?', type: 'text', required: true }],
+  });
+  check('grill_ask with a project path returns pending', savedAsk.ok && /"status":"pending"/.test(savedAsk.text), savedAsk.text);
+  let savedPayload = {};
+  try {
+    savedPayload = JSON.parse(savedAsk.text);
+  } catch {
+    // checked below
+  }
+  const savedToken = String(savedPayload.form_url ?? '').split('/grill/')[1] ?? '';
+  await fetch(`http://127.0.0.1:${port}/grill/${savedToken}/submit`, {
+    method: 'POST',
+    body: new URLSearchParams({ dest: 'rapikan relay' }),
+    redirect: 'manual',
+  });
+  const savedFetched = await api.call('grill_result', { session_id: savedPayload.session_id, wait_seconds: 0 });
+  check(
+    'grill_result reports saved_to inside the project',
+    savedFetched.ok && savedFetched.text.includes('.mymcp') && savedFetched.text.includes('grill/') && savedFetched.text.includes('rapikan relay'),
+    savedFetched.text,
+  );
+  const grillFiles = await fs.readdir(path.join(demo, '.mymcp', 'grill')).catch(() => []);
+  check('grill answers saved per project', grillFiles.length >= 1, grillFiles.join(','));
+  const savedMd = grillFiles.length ? await fs.readFile(path.join(demo, '.mymcp', 'grill', grillFiles[0]), 'utf8').catch(() => '') : '';
+  check('saved grill file contains question and answer', savedMd.includes('Tujuan?') && savedMd.includes('rapikan relay'), savedMd.slice(0, 300));
+
+  const latest = await api.call('grill_result', { wait_seconds: 0 });
+  check('grill_result without session_id fetches the latest session', latest.ok && latest.text.includes('rapikan relay'), latest.text.slice(0, 300));
 
   const wrongToken = await fetch(`http://127.0.0.1:${port}/grill/${'x'.repeat(43)}`);
   check('a wrong grill token gets 404', wrongToken.status === 404, String(wrongToken.status));

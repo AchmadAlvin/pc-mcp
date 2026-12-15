@@ -174,16 +174,22 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
    - `auto`/`link` — hosts without inline UI (Gemini): `grill_ask` opens the same form in the
      default browser on the PC (disable with `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and
      waits the same way; the `form_url` in the result is the fallback link.
-   Either way the call **waits** (`wait_seconds`, default 100, max 110) and returns the answers
+   Either way the call **waits** (`wait_seconds`, default 110, max 110) and returns the answers
    directly, so the AI continues its turn automatically — the human never has to say anything in
    the chat. Answers are stored server-side in `logs/grill-sessions/` (they survive a restart)
-   and are never put into the audit log.
+   and are never put into the audit log. If `path` is given, the answers are also saved into
+   that project at submit time (`<project>/.mymcp/grill/<stamp>-<session>.md` plus a `log.md`
+   line), so the next AI in the relay finds them; the result then carries `saved_to`.
 3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` and the AI
-   shows the link instead. After submitting from that link, the done page focuses the Gemini tab
-   that opened it and closes itself (or navigates to Gemini when there is no opener tab).
+   shows the link instead. After submitting from that link, the done page focuses the chat tab
+   that opened it and closes itself; when there is no opener tab it stays put with a manual
+   instruction — it never navigates to a fresh Gemini homepage, which would land the user in
+   the wrong chat.
 4. Fallback: the human opens the link (e.g. from a phone), answers later, returns to the chat and
-   says they are done ("lanjut"). The AI calls `grill_result(session_id)`; if the human replied
-   *before* submitting, `grill_result` waits up to `wait_seconds` (default 60) for the submission.
+   says they are done ("lanjut"). The AI calls `grill_result(session_id)` — or `grill_result`
+   without `session_id` to fetch the latest session, which also recovers from a `grill_ask` call
+   that the client cut off on timeout. If the human replied *before* submitting, `grill_result`
+   waits up to `wait_seconds` (default 60) for the submission.
 
 The server cannot push a message into a web AI chat, so when the form had to be sent as a link
 (step 3/4) one short trigger word from the human is unavoidable. The form URL carries a per-session token derived
