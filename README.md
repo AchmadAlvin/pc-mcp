@@ -34,6 +34,7 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
 | Git | status, diff, log, stage + commit (never push) |
 | Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
 | Relay | project_open / project_checkpoint: a different AI continues the task from .mymcp/ |
+| Grill | grill_ask / grill_result: structured questions to the human via a hosted form page |
 | Screen | screen_capture as a downscaled JPEG image (unrestricted mode) |
 | Documents | PDF text extraction and Windows OCR through `shell_run` |
 | Safety | sandbox paths, secret-file deny list, audit log, rate limit, pause switch |
@@ -157,6 +158,28 @@ repository and `.gitignore` stay untouched.
 Because the relay is driven by files on your PC, it works between providers — Gemini, Claude,
 ChatGPT, Cursor, a local model — as long as each one can reach this connector. Nothing about the
 previous AI's session has to still exist.
+
+## Grill (ask the human structured questions)
+
+Web AI clients usually cannot show an interactive question form (MCP elicitation) — Gemini, for
+example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fallback:
+
+1. The AI composes sharp questions and calls `grill_ask(title, questions[])`. Each question is
+   `text`, `textarea`, `choice` (one), `multi` (several) or `scale`, with optional `options`,
+   `required` and `help`.
+2. The call returns at once with `status: "pending"`, a `session_id` and a `form_url` on this
+   server (built from `PUBLIC_HOST` when set). The AI shows the link to the human.
+3. The human opens the form, answers and submits. Answers are stored server-side in
+   `logs/grill-sessions/` (they survive a restart) and are never put into the audit log.
+4. The human comes back to the chat and says they are done (e.g. "lanjut"). The AI calls
+   `grill_result(session_id)`. If the human replied *before* submitting, `grill_result` waits up
+   to `wait_seconds` (default 60, max 110) for the submission and then continues automatically —
+   no second message is needed. If nobody answers, it returns `pending` again.
+
+The server cannot push a message into a web AI chat, so step 4 (one short trigger word) is
+unavoidable when the wait has already timed out. The form URL carries a per-session token derived
+from the owner token; only its hash is stored, it expires after `MCP_GRILL_TTL_MS` (default 24h),
+and the HTTP log masks it. Grill tools exist only in write-enabled modes.
 
 ## Screenshots
 
@@ -365,6 +388,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
 | `MCP_BROWSER_HEADLESS` | `0` | `0` = visible Chrome, `1` = headless. |
 | `MCP_BROWSER_PROFILE` | `%LOCALAPPDATA%\pc-mcp\browser-profile` | Separate Chrome profile. |
 | `MCP_BROWSER_TIMEOUT_MS` | `30000` | Navigation/action timeout. |
+| `MCP_GRILL_TTL_MS` | `86400000` | Grill form sessions expire after this (default 24h). Form links use `PUBLIC_HOST` when set. |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per-IP request limit. |
 | `MCP_TUNNEL_MODE` | `quick` | `quick` or `named`. |
 | `TUNNEL_NAME` | `pc-mcp` | Cloudflare named tunnel. |
@@ -538,6 +562,7 @@ src/
   tools/git.js             status/diff/log/commit
   tools/browser.js         browser automation
   tools/project.js         handoff board: project_open, project_checkpoint
+  tools/grill.js           grill_ask / grill_result + hosted form page
 scripts/
   setup.ps1                create .env and generate a token
   setup-tunnel.ps1         create/route a Cloudflare named tunnel

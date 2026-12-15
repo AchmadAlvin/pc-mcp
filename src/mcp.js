@@ -10,6 +10,7 @@ import { registerShellTools } from './tools/shell.js';
 import { registerGitTools } from './tools/git.js';
 import { registerBrowserTools } from './tools/browser.js';
 import { registerProjectTools } from './tools/project.js';
+import { registerGrillTools } from './tools/grill.js';
 import { ok, tool } from './result.js';
 
 export const version = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version;
@@ -38,6 +39,9 @@ function buildInstructions() {
   if (config.writeEnabled) {
     parts.push(
       `Write tools can create, edit, move, copy and delete ${config.allowOutsideRoot ? 'anywhere on the local filesystem' : 'inside the sandbox'}. Delete needs confirm=true. fs_edit keeps a backup (undo with fs_restore); after a write report the returned sha256.`,
+    );
+    parts.push(
+      'Grill: when requirements are unclear and your client shows no interactive questions, use grill_ask to put structured questions to the human (you compose them). It returns form_url at once: give the link to the user, and when they say they are done (e.g. "lanjut") call grill_result(session_id) to fetch the answers.',
     );
   } else {
     parts.push('This server is read-only: it cannot write, delete or move files.');
@@ -85,6 +89,7 @@ export function createMcpServer() {
   registerFsTools(server);
   registerSearchTools(server);
   registerProjectTools(server);
+  if (config.writeEnabled) registerGrillTools(server);
   if (config.writeEnabled) registerWriteTools(server);
   if (config.shellEnabled) registerShellTools(server);
   if (config.browserEnabled) registerBrowserTools(server);
@@ -130,6 +135,7 @@ export function createMcpServer() {
             ...(config.screenEnabled ? [] : ['Screen capture (needs MCP_MODE=unrestricted or MCP_ENABLE_SCREEN=1).']),
             ...(config.allowSecrets ? [] : ['Reading secret files: .env, *.key, *.pem, .ssh, credentials, cookies.']),
             ...(config.allowOutsideRoot ? [] : ['fs_* outside the sandbox root (shell_run is not confined).']),
+            ...(config.writeEnabled ? [] : ['Interactive grill forms (grill_ask / grill_result need a write-enabled mode).']),
           ],
         }),
       ),

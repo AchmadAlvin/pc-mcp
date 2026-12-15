@@ -6,6 +6,14 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { config, mode, projectRoot } from './config.js';
 import { createMcpServer, version } from './mcp.js';
 import { closeBrowser } from './tools/browser.js';
+import {
+  getGrillSessionByToken,
+  isGrillExpired,
+  renderGrillDonePage,
+  renderGrillExpiredPage,
+  renderGrillFormPage,
+  submitGrillAnswers,
+} from './tools/grill.js';
 import { rateLimit, requestContext, auditSafe } from './safety.js';
 
 const tokenHash = crypto.createHash('sha256').update(config.token).digest();
@@ -40,7 +48,9 @@ function rotateLogs() {
 }
 
 function logHttp(req, res, startedAtMs) {
-  const safePath = req.path.replace(/\/t\/[^/]+/, '/t/:token');
+  const safePath = req.path
+    .replace(/\/t\/[^/]+/, '/t/:token')
+    .replace(/\/grill\/[^/]+/, '/grill/:token');
   const line =
     JSON.stringify({
       ts: new Date().toISOString(),
@@ -103,6 +113,7 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '1mb', type: ['application/json', 'application/*+json'] }));
+app.use(express.urlencoded({ extended: false, limit: '256kb' }));
 
 app.use((error, req, res, next) => {
   if (error?.type === 'entity.parse.failed' || error?.type === 'entity.too.large') {
@@ -171,8 +182,15 @@ async function handleMcp(req, res) {
 
   try {
     await server.connect(transport);
-    await requestContext.run({ ip, agentId: 'owner', role: 'owner' }, () =>
-      transport.handleRequest(req, res, req.body),
+    await requestContext.run(
+      {
+        ip,
+        agentId: 'owner',
+        role: 'owner',
+        host: req.get('host') ?? null,
+        protocol: (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim(),
+      },
+      () => transport.handleRequest(req, res, req.body),
     );
   } catch (error) {
     auditSafe({ event: 'request_error', ip, error: error?.message ?? String(error) });
@@ -206,6 +224,62 @@ app.delete(['/mcp', '/t/:token/mcp'], (req, res) => {
     error: { code: -32000, message: 'Method not allowed. This server is stateless.' },
     id: null,
   });
+});
+
+// Grill form pages. The URL carries a per-session token (not the owner MCP token); an unknown
+// token gets the same plain 404 as a wrong connector token. Sessions are created by grill_ask.
+function grillRateLimited(req, bucket) {
+  return !rateLimit(`${bucket}:${clientIp(req)}`, 30);
+}
+
+app.get('/grill/:token', async (req, res) => {
+  const ip = clientIp(req);
+  if (isPaused()) return res.status(503).type('text/plain').send('Server is paused.');
+  if (grillRateLimited(req, 'grill-view')) return res.status(429).type('text/plain').send('Too Many Requests');
+  try {
+    const session = await getGrillSessionByToken(req.params.token);
+    if (!session) {
+      auditSafe({ event: 'grill_not_found', ip });
+      return res.status(404).type('text/plain').send('Not Found');
+    }
+    if (session.status === 'answered') return res.type('html').send(renderGrillDonePage(session));
+    if (isGrillExpired(session)) return res.status(410).type('html').send(renderGrillExpiredPage());
+    return res.type('html').send(renderGrillFormPage(session, req.params.token));
+  } catch (error) {
+    auditSafe({ event: 'grill_page_error', ip, error: error?.message ?? String(error) });
+    return res.status(500).type('text/plain').send('Internal Server Error');
+  }
+});
+
+app.post('/grill/:token/submit', async (req, res) => {
+  const ip = clientIp(req);
+  const token = req.params.token;
+  if (isPaused()) return res.status(503).type('text/plain').send('Server is paused.');
+  if (grillRateLimited(req, 'grill-submit')) return res.status(429).type('text/plain').send('Too Many Requests');
+  try {
+    const result = await submitGrillAnswers(token, req.body ?? {});
+    if (result.code === 404) {
+      auditSafe({ event: 'grill_not_found', ip });
+      return res.status(404).type('text/plain').send('Not Found');
+    }
+    if (result.code === 410) return res.status(410).type('html').send(renderGrillExpiredPage());
+    if (result.code === 400) {
+      return res
+        .status(400)
+        .type('html')
+        .send(
+          renderGrillFormPage(result.session, token, {
+            error: result.errors.join(' '),
+            values: result.values,
+          }),
+        );
+    }
+    if (!result.alreadyAnswered) auditSafe({ event: 'grill_answered', session_id: result.session.id, ip });
+    return res.redirect(303, `/grill/${token}`);
+  } catch (error) {
+    auditSafe({ event: 'grill_submit_error', ip, error: error?.message ?? String(error) });
+    return res.status(500).type('text/plain').send('Internal Server Error');
+  }
 });
 
 app.use((req, res) => {

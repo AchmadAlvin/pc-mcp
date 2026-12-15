@@ -2,6 +2,20 @@
 
 All notable changes to PC MCP are documented here.
 
+## Unreleased
+
+### Added
+
+- Grill tools (`grill_ask` / `grill_result`) plus a hosted form page (`/grill/:token`): the model
+  composes structured questions (text, textarea, choice, multi, scale), the server renders a form,
+  and the human's answers come back through `grill_result`. `grill_ask` returns the form link
+  immediately; `grill_result` can wait up to `wait_seconds` (default 60) for a submission made
+  after the human says they are done. Sessions persist in `logs/grill-sessions/` with a
+  per-session token (hash only, masked in the HTTP log) and expire after `MCP_GRILL_TTL_MS`
+  (default 24h). Write-enabled modes only. Diagnosed from real client handshakes: Gemini declares
+  `roots` + `sampling` (no elicitation), so the hosted page is the fallback; a probe that recorded
+  `initialize` payloads has been removed again.
+
 ## 0.5.2 - 2026-12-12
 
 ### Added

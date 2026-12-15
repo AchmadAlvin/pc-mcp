@@ -129,7 +129,7 @@ await run('restricted', 0, { MCP_MODE: 'restricted' }, async ({ health, api }) =
   check('healthz reports mode', health.mode === 'restricted', JSON.stringify(health));
   check('instructions state the mode', /Mode: restricted\./.test(init.body?.result?.instructions ?? ''));
   check('read tools present', has(list, 'ping', 'capabilities', 'fs_read', 'fs_list', 'code_search', 'git_status', 'project_open'), list.join(','));
-  check('no write/shell/browser/screen tools', lacks(list, 'fs_write', 'fs_edit', 'fs_delete', 'git_commit', 'shell_run', 'browser_open', 'screen_capture', 'project_checkpoint'), list.join(','));
+  check('no write/shell/browser/screen tools', lacks(list, 'fs_write', 'fs_edit', 'fs_delete', 'git_commit', 'shell_run', 'browser_open', 'screen_capture', 'project_checkpoint', 'grill_ask', 'grill_result'), list.join(','));
   check('swarm tools are gone', !list.some((name) => name.startsWith('swarm_')));
   const caps = JSON.parse((await api.call('capabilities')).text);
   check('capabilities.tools equals tools/list', JSON.stringify(caps.tools) === JSON.stringify([...list].sort()), JSON.stringify(caps.tools));
@@ -140,7 +140,7 @@ await run('restricted', 0, { MCP_MODE: 'restricted' }, async ({ health, api }) =
 });
 
 // --- standard ---
-await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async ({ health, api }) => {
+await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async ({ port, health, api }) => {
   await api.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke-v05', version: '0' } });
   const list = await tools(api);
   check('healthz reports mode', health.mode === 'standard', JSON.stringify(health));
@@ -268,6 +268,94 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   check('project_open respects the sandbox', !outside.ok, outside.text);
   const shot = await api.call('screen_capture', {});
   check('screen_capture is not callable in standard mode', !shot.ok);
+
+  // --- grill: hosted form page, submit, then fetch (and wait) -----------------------------------
+  check('grill tools present', has(list, 'grill_ask', 'grill_result'), list.join(','));
+
+  const pendingCall = await api.call('grill_ask', {
+    title: 'Grill test',
+    questions: [
+      { id: 'goal', prompt: 'Apa tujuanmu?', type: 'text', required: true },
+      { id: 'mode', prompt: 'Mode mana?', type: 'choice', options: ['cepat', 'aman'], required: true },
+      { id: 'tags', prompt: 'Tag?', type: 'multi', options: ['ui', 'api'] },
+      { id: 'score', prompt: 'Skor?', type: 'scale', min: 1, max: 5 },
+    ],
+  });
+  check(
+    'grill_ask returns pending + form_url at once',
+    pendingCall.ok && /"status":"pending"/.test(pendingCall.text) && /"form_url":/.test(pendingCall.text),
+    pendingCall.text,
+  );
+  let pending = {};
+  try {
+    pending = JSON.parse(pendingCall.text);
+  } catch {
+    // checked below
+  }
+  const formToken = String(pending.form_url ?? '').split('/grill/')[1] ?? '';
+  check('grill session id present', /^grill_/.test(pending.session_id ?? ''), pendingCall.text);
+
+  const page = await fetch(`http://127.0.0.1:${port}/grill/${formToken}`);
+  const pageHtml = await page.text();
+  check(
+    'grill form page shows the questions',
+    page.status === 200 && pageHtml.includes('Apa tujuanmu?') && pageHtml.includes('Mode mana?'),
+    pageHtml.slice(0, 200),
+  );
+
+  check('grill_result (wait 0) still pending before submit', (await api.call('grill_result', { session_id: pending.session_id, wait_seconds: 0 })).text.includes('"status":"pending"'));
+
+  const badSubmit = await fetch(`http://127.0.0.1:${port}/grill/${formToken}/submit`, {
+    method: 'POST',
+    body: new URLSearchParams({ goal: 'x' }),
+  });
+  check('grill submit rejects missing required answers', badSubmit.status === 400, String(badSubmit.status));
+  await badSubmit.text();
+
+  const body = new URLSearchParams({ goal: 'ship the demo', mode: 'cepat', score: '4' });
+  body.append('tags', 'ui');
+  body.append('tags', 'api');
+  const submit = await fetch(`http://127.0.0.1:${port}/grill/${formToken}/submit`, {
+    method: 'POST',
+    body,
+    redirect: 'manual',
+  });
+  check('grill submit redirects to the done page', submit.status === 303, String(submit.status));
+
+  const doneHtml = await (await fetch(`http://127.0.0.1:${port}/grill/${formToken}`)).text();
+  check('grill form becomes a done page after submit', doneHtml.includes('Jawaban tersimpan'), doneHtml.slice(0, 200));
+
+  const fetched = await api.call('grill_result', { session_id: pending.session_id, wait_seconds: 0 });
+  check(
+    'grill_result returns the answers',
+    fetched.ok && /"status":"answered"/.test(fetched.text) && fetched.text.includes('ship the demo') && fetched.text.includes('cepat'),
+    fetched.text,
+  );
+
+  // Waiting path: grill_result blocks until the form is submitted, then returns the answers.
+  const waitingCall = await api.call('grill_ask', {
+    questions: [{ id: 'pick', prompt: 'Pilih satu', type: 'choice', options: ['a', 'b'], required: true }],
+  });
+  let waitingSession = {};
+  try {
+    waitingSession = JSON.parse(waitingCall.text);
+  } catch {
+    // checked below
+  }
+  const waitingToken = String(waitingSession.form_url ?? '').split('/grill/')[1] ?? '';
+  const waiting = api.call('grill_result', { session_id: waitingSession.session_id, wait_seconds: 10 });
+  await sleep(400);
+  await fetch(`http://127.0.0.1:${port}/grill/${waitingToken}/submit`, {
+    method: 'POST',
+    body: new URLSearchParams({ pick: 'b' }),
+    redirect: 'manual',
+  });
+  const waited = await waiting;
+  check('grill_result waits for the submission and returns it', waited.ok && /"status":"answered"/.test(waited.text) && waited.text.includes('"b"'), waited.text);
+
+  const wrongToken = await fetch(`http://127.0.0.1:${port}/grill/${'x'.repeat(43)}`);
+  check('a wrong grill token gets 404', wrongToken.status === 404, String(wrongToken.status));
+  await wrongToken.text();
 
   await fs.rm(demo, { recursive: true, force: true });
 });
