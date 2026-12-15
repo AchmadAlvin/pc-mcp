@@ -84,11 +84,14 @@ export function isGrillExpired(session) {
 }
 
 function formUrl(session) {
+  // Point at the launcher page: it opens the actual form in a script-created tab, which is
+  // what lets the done page close itself and hand focus back to the exact chat tab (opener
+  // chain: chat -> launcher -> form -> back). Direct /grill/<token> links keep working too.
   const token = formTokenFor(session.id);
-  if (config.publicHost) return `https://${config.publicHost}/grill/${token}`;
+  if (config.publicHost) return `https://${config.publicHost}/grill-launch/${token}`;
   const ctx = requestContext.getStore();
-  if (ctx?.host) return `${ctx.protocol || 'http'}://${ctx.host}/grill/${token}`;
-  return `/grill/${token}`;
+  if (ctx?.host) return `${ctx.protocol || 'http'}://${ctx.host}/grill-launch/${token}`;
+  return `/grill-launch/${token}`;
 }
 
 // Open the form in the PC's default browser so the human can answer while grill_ask waits.
@@ -343,7 +346,8 @@ function fieldHtml(q) {
     var inputType = q.type === 'choice' ? 'radio' : 'checkbox';
     field = '<div class="opts">' + (q.options || []).map(function (option) {
       return '<label class="opt"><input type="' + inputType + '" name="' + esc(q.id) + '" value="' + esc(option) + '"><span>' + esc(option) + '</span></label>';
-    }).join('') + '</div>';
+    }).join('') + '<label class="opt"><input type="' + inputType + '" name="' + esc(q.id) + '" value="__custom__"><span>Lainnya</span></label></div>'
+      + '<input type="text" class="custom-text" name="' + esc(q.id) + '__custom_text" placeholder="Tulis jawaban kamu">';
   } else if (q.type === 'scale') {
     var marks = '';
     for (var mark = q.min || 1; mark <= (q.max || 5); mark++) {
@@ -397,9 +401,15 @@ async function onSubmit(ev) {
     if (q.type === 'multi') {
       if (values.length) answers[q.id] = values;
       else if (q.required) missing.push(q.prompt);
+      if (values.includes('__custom__')) answers[q.id + '__custom_text'] = String(fd.get(q.id + '__custom_text') || '').trim();
     } else if (q.type === 'scale') {
       if (values.length && values[0] !== '') answers[q.id] = Number(values[0]);
       else if (q.required) missing.push(q.prompt);
+    } else if (q.type === 'choice') {
+      var picked = String(values[0] || '');
+      if (picked) answers[q.id] = picked;
+      else if (q.required) missing.push(q.prompt);
+      if (picked === '__custom__') answers[q.id + '__custom_text'] = String(fd.get(q.id + '__custom_text') || '').trim();
     } else {
       var text = String(values[0] || '').trim();
       if (text) answers[q.id] = text;
@@ -657,6 +667,21 @@ const PAGE_CSS = `
   .done p { color: var(--muted); max-width: 440px; margin: 12px auto 0; line-height: 1.65; }
   .done a { color: var(--accent); font-weight: 500; text-decoration: none; }
   .done a:hover { text-decoration: underline; }
+  .progress { height: 4px; background: var(--surface); border-radius: 999px; overflow: hidden; margin: 26px 0 10px; }
+  .bar { height: 100%; width: 12.5%; background: var(--accent); border-radius: 999px; transition: width 220ms ease; }
+  .stepcount { color: var(--muted); font-size: 13px; margin: 0; }
+  .step { display: none; margin-top: 22px; }
+  .step.active { display: block; }
+  .step legend { font-size: 21px; line-height: 1.35; }
+  .step-error { color: #d93025; font-size: 13.5px; font-weight: 500; margin-top: 10px; }
+  .opts:not(.scale) { flex-direction: column; flex-wrap: nowrap; }
+  .opts:not(.scale) label.opt { justify-content: flex-start; min-height: 52px; padding: 12px 18px; border-radius: 16px; font-size: 15.5px; text-align: left; }
+  .custom-text { margin-top: 10px; }
+  .actions { justify-content: space-between; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button.ghost:hover { background: var(--surface); }
+  button[hidden] { display: none; }
+  @media (max-width: 560px) { #pnav { flex-direction: column-reverse; } }
   @media (max-width: 560px) {
     main { padding: 28px 18px 48px; }
     h1 { font-size: 23px; }
@@ -709,7 +734,10 @@ function questionField(question, values) {
           `<label class="opt"><input type="${inputType}" name="${escapeHtml(question.id)}" value="${escapeHtml(option)}"${checked(values, question.id, option)}${required && question.type === 'choice' ? ' required' : ''}><span>${escapeHtml(option)}</span></label>`,
       )
       .join('\n');
-    field = `<div class="opts">${options}</div>`;
+    const customChecked = checked(values, question.id, '__custom__');
+    const customOption = `<label class="opt"><input type="${inputType}" name="${escapeHtml(question.id)}" value="__custom__"${customChecked}><span>Lainnya</span></label>`;
+    const customText = `<input type="text" class="custom-text" name="${escapeHtml(question.id)}__custom_text" placeholder="Tulis jawaban kamu" maxlength="${MAX_TEXT_ANSWER}" value="${escapeHtml(valueOf(`${question.id}__custom_text`))}"${customChecked ? '' : ' hidden'}>`;
+    field = `<div class="opts">${options}\n${customOption}</div>${customText}`;
   } else if (question.type === 'scale') {
     const marks = [];
     for (let mark = question.min; mark <= question.max; mark += 1) {
@@ -721,7 +749,7 @@ function questionField(question, values) {
   }
   const help = question.help ? `<div class="help">${escapeHtml(question.help)}</div>` : '';
   const mark = question.required ? ' <span class="req">*</span>' : '';
-  return `<fieldset><legend>${escapeHtml(question.prompt)}${mark}</legend>${help}${field}</fieldset>`;
+  return `<fieldset class="step" data-required="${question.required ? '1' : '0'}"><legend>${escapeHtml(question.prompt)}${mark}</legend>${help}${field}<div class="step-error" hidden></div></fieldset>`;
 }
 
 export function renderGrillFormPage(session, token, { error = null, values = {} } = {}) {
@@ -730,15 +758,113 @@ export function renderGrillFormPage(session, token, { error = null, values = {} 
     : '';
   const contextHtml = session.context ? `<p class="context">${escapeHtml(session.context)}</p>` : '';
   const fields = session.questions.map((question) => questionField(question, values)).join('\n');
+  // One question per screen: Enter (or the Lanjut button) advances after a quick check,
+  // Kembali goes back, and the last step submits. Without JS every step stays visible.
+  const wizardScript = [
+    '<script>(function () {',
+    '  var form = document.getElementById("grill-form");',
+    '  if (!form) return;',
+    '  var steps = Array.prototype.slice.call(form.querySelectorAll(".step"));',
+    '  var bar = document.getElementById("pbar");',
+    '  var count = document.getElementById("pcount");',
+    '  var prevBtn = document.getElementById("prevBtn");',
+    '  var nextBtn = document.getElementById("nextBtn");',
+    '  var submitBtn = document.getElementById("submitBtn");',
+    '  var idx = 0;',
+    '  function setError(step, msg) { var e = step.querySelector(".step-error"); if (e) { e.textContent = msg; e.hidden = !msg; } }',
+    '  function stepValid(step) {',
+    '    var required = step.getAttribute("data-required") === "1";',
+    '    var answered = false, customPicked = false, customEmpty = false;',
+    '    var radios = step.querySelectorAll("input[type=radio],input[type=checkbox]");',
+    '    for (var i = 0; i < radios.length; i++) { if (radios[i].checked) { answered = true; if (radios[i].value === "__custom__") customPicked = true; } }',
+    '    var texts = step.querySelectorAll("input[type=text],textarea");',
+    '    for (var j = 0; j < texts.length; j++) {',
+    '      var isCustom = texts[j].classList.contains("custom-text");',
+    '      if (isCustom) { if (customPicked && !texts[j].value.trim()) customEmpty = true; }',
+    '      else if (texts[j].value.trim()) answered = true;',
+    '    }',
+    '    if (customPicked && customEmpty) { setError(step, "Isi jawaban lainnya dulu ya."); return false; }',
+    '    if (required && !answered) { setError(step, "Pilih atau isi dulu ya."); return false; }',
+    '    setError(step, ""); return true;',
+    '  }',
+    '  function show() {',
+    '    steps.forEach(function (s, i) { s.classList.toggle("active", i === idx); });',
+    '    if (bar) bar.style.width = ((idx + 1) / steps.length * 100) + "%";',
+    '    if (count) count.textContent = "Pertanyaan " + (idx + 1) + " dari " + steps.length;',
+    '    if (prevBtn) prevBtn.hidden = idx === 0;',
+    '    if (nextBtn) nextBtn.hidden = idx === steps.length - 1;',
+    '    if (submitBtn) submitBtn.hidden = idx !== steps.length - 1;',
+    '    var f = steps[idx].querySelector("input:not([type=hidden]),textarea");',
+    '    if (f) f.focus();',
+    '  }',
+    '  function advance() {',
+    '    if (!stepValid(steps[idx])) return;',
+    '    if (idx < steps.length - 1) { idx++; show(); }',
+    '    else if (form.requestSubmit) form.requestSubmit(); else form.submit();',
+    '  }',
+    '  if (nextBtn) nextBtn.addEventListener("click", advance);',
+    '  if (prevBtn) prevBtn.addEventListener("click", function () { if (idx > 0) { idx--; show(); } });',
+    '  form.addEventListener("keydown", function (ev) {',
+    '    if (ev.key !== "Enter") return;',
+    '    var t = ev.target;',
+    '    if (t && t.tagName === "TEXTAREA") { if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); advance(); } return; }',
+    '    ev.preventDefault(); advance();',
+    '  });',
+    '  form.addEventListener("change", function (ev) {',
+    '    var input = ev.target;',
+    '    if (!input || (input.type !== "radio" && input.type !== "checkbox")) return;',
+    '    var step = input.closest ? input.closest(".step") : null;',
+    '    if (!step) return;',
+    '    var customRadio = step.querySelector("input[value=__custom__]");',
+    '    var customText = step.querySelector(".custom-text");',
+    '    if (customRadio && customText) { customText.hidden = !customRadio.checked; if (customRadio.checked) customText.focus(); }',
+    '  });',
+    '  show();',
+    '})();</script>',
+  ].join('\n');
   const body = [
     `<div class="head">${SPARKLE_SVG}<h1>${escapeHtml(session.title)}</h1></div>`,
     contextHtml,
     errorHtml,
-    `<form method="post" action="/grill/${escapeHtml(token)}/submit">`,
+    '<div class="progress" id="pbarwrap"><div class="bar" id="pbar"></div></div>',
+    `<p class="stepcount" id="pcount">Pertanyaan 1 dari ${session.questions.length}</p>`,
+    `<form method="post" id="grill-form" action="/grill/${escapeHtml(token)}/submit">`,
     fields,
-    '<div class="actions"><button type="submit">Kirim jawaban</button></div>',
+    '<div class="actions" id="pnav"><button type="button" class="ghost" id="prevBtn" hidden>Kembali</button><button type="button" id="nextBtn">Lanjut</button><button type="submit" id="submitBtn" hidden>Kirim jawaban</button></div>',
     '</form>',
-    `<p class="foot">Link ini berakhir ${escapeHtml(session.expires_at)}. Setelah mengirim, jawaban langsung diteruskan ke AI — kamu tidak perlu mengirim pesan lagi.</p>`,
+    '<noscript><style>.step{display:block !important}#pbarwrap,#pcount,#pnav{display:none !important}</style></noscript>',
+    `<p class="foot">Berakhir ${escapeHtml(session.expires_at)}. Tekan Enter atau Lanjut untuk pertanyaan berikutnya.</p>`,
+    wizardScript,
+  ].join('\n');
+  return pageShell(session.title, body);
+}
+
+export function renderGrillLaunchPage(session, token) {
+  // Launcher hop: chat tab -> this page -> form tab. The form tab is script-opened by this
+  // page, so on submit it can close itself and focus this page, which then focuses the chat
+  // tab that opened the launcher (window.opener chain) - landing the user back on the exact
+  // conversation instead of a fresh Gemini homepage.
+  const launchScript = [
+    '<script>(function () {',
+    '  var child = window.open("/grill/" + ' + JSON.stringify(token) + ', "_blank");',
+    '  var fallback = document.getElementById("launch-fallback");',
+    '  if (!child) { if (fallback) fallback.hidden = false; return; }',
+    '  var iv = setInterval(function () {',
+    '    if (child.closed) {',
+    '      clearInterval(iv);',
+    '      try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}',
+    '      var done = document.getElementById("launch-done"); if (done) done.hidden = false;',
+    '      window.close();',
+    '    }',
+    '  }, 250);',
+    '})();</script>',
+  ].join('\n');
+  const body = [
+    `<div class="done">${SPARKLE_SVG}`,
+    '<h1>Membuka form…</h1>',
+    `<p id="launch-fallback" hidden>Popup terblokir. <a href="/grill/${escapeHtml(token)}">Buka form di sini</a>.</p>`,
+    '<p id="launch-done" hidden>Selesai. Kamu kembali ke chat tadi.</p></div>',
+    launchScript,
   ].join('\n');
   return pageShell(session.title, body);
 }
@@ -793,7 +919,13 @@ function validateAnswers(session, body) {
       else if (question.required) errors.push(`"${question.prompt}" wajib diisi.`);
     } else if (question.type === 'choice') {
       const choice = Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
-      if (!choice) {
+      const customRaw = raw[`${question.id}__custom_text`];
+      const customText = (Array.isArray(customRaw) ? String(customRaw[0] ?? '') : String(customRaw ?? '')).trim();
+      if (choice === '__custom__') {
+        if (!customText) errors.push(`"${question.prompt}": isi jawaban lainnya dulu.`);
+        else if (customText.length > MAX_TEXT_ANSWER) errors.push(`"${question.prompt}" terlalu panjang (maks ${MAX_TEXT_ANSWER} karakter).`);
+        else answers[question.id] = customText;
+      } else if (!choice) {
         if (question.required) errors.push(`"${question.prompt}" wajib dipilih.`);
       } else if (!question.options.includes(choice)) {
         errors.push(`"${question.prompt}": jawaban tidak ada di pilihan.`);
@@ -801,11 +933,18 @@ function validateAnswers(session, body) {
         answers[question.id] = choice;
       }
     } else if (question.type === 'multi') {
-      const list = [...new Set((Array.isArray(value) ? value : value == null || value === '' ? [] : [value]).map(String))];
-      const invalid = list.find((item) => !question.options.includes(item));
-      if (invalid != null) errors.push(`"${question.prompt}": pilihan "${invalid}" tidak dikenal.`);
-      else if (list.length) answers[question.id] = list;
-      else if (question.required) errors.push(`"${question.prompt}" wajib dipilih.`);
+      let list = [...new Set((Array.isArray(value) ? value : value == null || value === '' ? [] : [value]).map(String))];
+      const customRaw = raw[`${question.id}__custom_text`];
+      const customText = (Array.isArray(customRaw) ? String(customRaw[0] ?? '') : String(customRaw ?? '')).trim();
+      if (list.includes('__custom__')) {
+        if (!customText) errors.push(`"${question.prompt}": isi jawaban lainnya dulu.`);
+        else if (customText.length > MAX_TEXT_ANSWER) errors.push(`"${question.prompt}" terlalu panjang (maks ${MAX_TEXT_ANSWER} karakter).`);
+        else list = list.map((item) => (item === '__custom__' ? customText : item));
+      }
+      const invalid = errors.length ? 'x' : list.find((item) => item !== '__custom__' && !question.options.includes(item));
+      if (!errors.length && invalid != null) errors.push(`"${question.prompt}": pilihan "${invalid}" tidak dikenal.`);
+      else if (!errors.length && list.length) answers[question.id] = list;
+      else if (!errors.length && question.required) errors.push(`"${question.prompt}" wajib dipilih.`);
     } else if (question.type === 'scale') {
       if (value == null || value === '') {
         if (question.required) errors.push(`"${question.prompt}" wajib dipilih.`);

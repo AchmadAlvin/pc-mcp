@@ -294,7 +294,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   } catch {
     // checked below
   }
-  const formToken = String(pending.form_url ?? '').split('/grill/')[1] ?? '';
+  const formToken = String(pending.form_url ?? '').split('/grill-launch/')[1] ?? '';
   check('grill session id present', /^grill_/.test(pending.session_id ?? ''), pendingCall.text);
 
   const page = await fetch(`http://127.0.0.1:${port}/grill/${formToken}`);
@@ -304,6 +304,15 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     page.status === 200 && pageHtml.includes('Apa tujuanmu?') && pageHtml.includes('Mode mana?'),
     pageHtml.slice(0, 200),
   );
+  check(
+    'grill form is one question per screen with Enter/Lanjut',
+    pageHtml.includes('id="nextBtn"') && pageHtml.includes('class="step"') && pageHtml.includes('Pertanyaan 1 dari'),
+    pageHtml.slice(0, 200),
+  );
+  check('choice questions offer a custom Lainnya option', pageHtml.includes('__custom__') && pageHtml.includes('Lainnya') && pageHtml.includes('Tulis jawaban kamu'));
+  const launch = await fetch(`http://127.0.0.1:${port}/grill-launch/${formToken}`);
+  const launchHtml = await launch.text();
+  check('launcher opens the form script-created so it can close back to the chat', launch.status === 200 && launchHtml.includes('window.open'), launchHtml.slice(0, 200));
 
   check('grill_result (wait 0) still pending before submit', (await api.call('grill_result', { session_id: pending.session_id, wait_seconds: 0 })).text.includes('"status":"pending"'));
 
@@ -374,7 +383,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   } catch {
     // checked below
   }
-  const waitingToken = String(waitingSession.form_url ?? '').split('/grill/')[1] ?? '';
+  const waitingToken = String(waitingSession.form_url ?? '').split('/grill-launch/')[1] ?? '';
   const waiting = api.call('grill_result', { session_id: waitingSession.session_id, wait_seconds: 10 });
   await sleep(400);
   await fetch(`http://127.0.0.1:${port}/grill/${waitingToken}/submit`, {
@@ -486,7 +495,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   } catch {
     // checked below
   }
-  const savedToken = String(savedPayload.form_url ?? '').split('/grill/')[1] ?? '';
+  const savedToken = String(savedPayload.form_url ?? '').split('/grill-launch/')[1] ?? '';
   await fetch(`http://127.0.0.1:${port}/grill/${savedToken}/submit`, {
     method: 'POST',
     body: new URLSearchParams({ dest: 'rapikan relay' }),
@@ -505,6 +514,27 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
 
   const latest = await api.call('grill_result', { wait_seconds: 0 });
   check('grill_result without session_id fetches the latest session', latest.ok && latest.text.includes('rapikan relay'), latest.text.slice(0, 300));
+
+  // Custom "Lainnya" answer on a choice question.
+  const customAsk = await api.call('grill_ask', {
+    wait_seconds: 0,
+    open_local: false,
+    questions: [{ id: 'idea', prompt: 'Pilih ide', type: 'choice', options: ['A', 'B'], required: true }],
+  });
+  let customPayload = {};
+  try {
+    customPayload = JSON.parse(customAsk.text);
+  } catch {
+    // checked below
+  }
+  const customToken = String(customPayload.form_url ?? '').split('/grill-launch/')[1] ?? '';
+  await fetch(`http://127.0.0.1:${port}/grill/${customToken}/submit`, {
+    method: 'POST',
+    body: new URLSearchParams({ idea: '__custom__', idea__custom_text: 'ide sendiri' }),
+    redirect: 'manual',
+  });
+  const customFetched = await api.call('grill_result', { session_id: customPayload.session_id, wait_seconds: 0 });
+  check('custom Lainnya answer is stored as the answer', customFetched.ok && customFetched.text.includes('ide sendiri'), customFetched.text);
 
   const wrongToken = await fetch(`http://127.0.0.1:${port}/grill/${'x'.repeat(43)}`);
   check('a wrong grill token gets 404', wrongToken.status === 404, String(wrongToken.status));

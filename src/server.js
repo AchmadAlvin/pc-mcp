@@ -12,6 +12,7 @@ import {
   renderGrillDonePage,
   renderGrillExpiredPage,
   renderGrillFormPage,
+  renderGrillLaunchPage,
   submitGrillAnswers,
 } from './tools/grill.js';
 import { rateLimit, requestContext, auditSafe } from './safety.js';
@@ -231,6 +232,25 @@ app.delete(['/mcp', '/t/:token/mcp'], (req, res) => {
 function grillRateLimited(req, bucket) {
   return !rateLimit(`${bucket}:${clientIp(req)}`, 30);
 }
+
+app.get('/grill-launch/:token', async (req, res) => {
+  const ip = clientIp(req);
+  if (isPaused()) return res.status(503).type('text/plain').send('Server is paused.');
+  if (grillRateLimited(req, 'grill-view')) return res.status(429).type('text/plain').send('Too Many Requests');
+  try {
+    const session = await getGrillSessionByToken(req.params.token);
+    if (!session) {
+      auditSafe({ event: 'grill_not_found', ip });
+      return res.status(404).type('text/plain').send('Not Found');
+    }
+    if (session.status === 'answered') return res.type('html').send(renderGrillDonePage(session));
+    if (isGrillExpired(session)) return res.status(410).type('html').send(renderGrillExpiredPage());
+    return res.type('html').send(renderGrillLaunchPage(session, req.params.token));
+  } catch (error) {
+    auditSafe({ event: 'grill_page_error', ip, error: error?.message ?? String(error) });
+    return res.status(500).type('text/plain').send('Internal Server Error');
+  }
+});
 
 app.get('/grill/:token', async (req, res) => {
   const ip = clientIp(req);

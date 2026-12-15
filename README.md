@@ -204,16 +204,18 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
      there. The inline form calls `grill_submit` through the host, which wakes this call.
    - `auto`/`link` — hosts without inline UI (Gemini): `grill_ask` opens the same form in the
      default browser on the PC (disable with `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and
-     waits the same way; the `form_url` in the result is the fallback link.
+     waits the same way; the `form_url` in the result is the fallback link. The hosted page is a
+   one-question-per-screen wizard (Enter or the Lanjut button advances; every choice/multi
+   question also gets a custom "Lainnya" option with its own text field).
    Either way the call **waits** (`wait_seconds`, default 110, max 110) and returns the answers
    directly, so the AI continues its turn automatically — the human never has to say anything in
    the chat. Answers are stored server-side in `logs/grill-sessions/` (they survive a restart)
    and are never put into the audit log.
 3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` and the AI
-   shows the link instead. After submitting from that link, the done page focuses the chat tab
-   that opened it and closes itself; when there is no opener tab it stays put with a manual
-   instruction — it never navigates to a fresh Gemini homepage, which would land the user in
-   the wrong chat.
+   shows the link instead. The link opens a launcher page that opens the form in its own tab;
+   after submitting, the form tab closes itself and the launcher refocuses the exact chat tab
+   that opened it — it never navigates to a fresh Gemini homepage. When there is no opener
+   chain (pop-up tab), the done page stays put with a manual instruction instead.
 4. Fallback: the human opens the link (e.g. from a phone), answers later, returns to the chat and
    says they are done ("lanjut"). The AI calls `grill_result(session_id)` — or `grill_result`
    without `session_id` to fetch the latest session, which also recovers from a `grill_ask` call

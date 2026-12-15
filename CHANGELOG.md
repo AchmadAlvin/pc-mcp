@@ -16,7 +16,10 @@ All notable changes to PC MCP are documented here.
   `form_url` link as timeout fallback (`grill_result` can also wait, default 60s, and without
   `session_id` it fetches the latest session, recovering from a client-side timeout). After a
   link submission the done page focuses the opener chat tab and closes itself, or stays put with
-  a manual instruction when there is no opener. Sessions persist in `logs/grill-sessions/` with a
+  a manual instruction when there is no opener. The hosted page is a one-question-per-screen
+  wizard (Enter/Lanjut advances) whose choice/multi questions always include a custom
+  "Lainnya" option; its link goes through a launcher page so the form tab closes itself and
+  focus returns to the exact chat tab. Sessions persist in `logs/grill-sessions/` with a
   per-session token (hash only, masked in the HTTP log) and expire after `MCP_GRILL_TTL_MS`
   (default 24h). Write-enabled modes only. Diagnosed from real client handshakes: Gemini declares
   `roots` + `sampling` (no elicitation), so the hosted page is its fallback; a probe that recorded
