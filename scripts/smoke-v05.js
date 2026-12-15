@@ -358,8 +358,10 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   const uiRead = await api.rpc('resources/read', { uri: 'ui://baton/grill-form' });
   const uiText = uiRead.body?.result?.contents?.[0]?.text ?? '';
   check(
-    'grill UI html submits via grill_submit',
-    uiRead.body?.result?.contents?.[0]?.mimeType === 'text/html;profile=mcp-app' && uiText.includes('grill_submit'),
+    'grill UI html submits via grill_submit and nudges the chat',
+    uiRead.body?.result?.contents?.[0]?.mimeType === 'text/html;profile=mcp-app' &&
+      uiText.includes('grill_submit') &&
+      uiText.includes('sendFollowUpMessage'),
     uiText.slice(0, 120),
   );
   const structuredCall = await api.rpc('tools/call', {
@@ -437,6 +439,20 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     'grill_ask waits for the submission and returns it',
     askWaited.ok && /"status":"answered"/.test(askWaited.text) && askWaited.text.includes('"ya"'),
     askWaited.text,
+  );
+
+  // Inline default: returns at once (pending) instead of blocking - client tool timeouts
+  // (ChatGPT/Claude) kill long waits, and the in-chat form stays usable after the return.
+  const inlineFastStart = Date.now();
+  const inlineFast = await api.call('grill_ask', {
+    surface: 'inline',
+    questions: [{ id: 'fastq', prompt: 'Cepat?', type: 'text' }],
+  });
+  const inlineFastMs = Date.now() - inlineFastStart;
+  check(
+    'inline grill_ask returns at once by default',
+    inlineFast.ok && /"status":"pending"/.test(inlineFast.text) && inlineFastMs < 5000 && inlineFast.text.includes('rendered inline'),
+    `${inlineFastMs}ms ${inlineFast.text}`,
   );
 
   // Inline surface: grill_ask waits while answers arrive through grill_submit (what the

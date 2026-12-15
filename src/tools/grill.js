@@ -217,7 +217,7 @@ async function waitForAnswers(sessionId, timeoutMs, signal) {
   });
 }
 
-function resultPayload(session, { openedLocalBrowser = false } = {}) {
+function resultPayload(session, { openedLocalBrowser = false, surface = 'auto' } = {}) {
   const payload = {
     status: session.status,
     session_id: session.id,
@@ -240,14 +240,17 @@ function resultPayload(session, { openedLocalBrowser = false } = {}) {
     payload.instruction = 'This grill session expired before the human answered. Create a new one with grill_ask if you still need answers.';
   } else {
     payload.form_url = formUrl(session);
-    payload.instruction = openedLocalBrowser
-      ? 'The form was opened in a browser window on the user PC, but nobody submitted within wait_seconds. ' +
-        'Give form_url to the user as a fallback; when they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
-        'If this call was cut off on your side, grill_result without session_id fetches the latest session.'
-      : 'Give form_url to the user and ask them to open it, answer, and submit. ' +
-        'When they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
-        'If they reply before submitting, call grill_result with wait_seconds to wait for their submission. ' +
-        'If this call was cut off on your side, grill_result without session_id fetches the latest session.';
+    payload.instruction = surface === 'inline'
+      ? 'The form is rendered inline in this chat. Ask the user to answer and submit it there; the form also nudges this chat after submitting where the host supports it. ' +
+        'Then call grill_result with this session_id to fetch the answers (or grill_result without session_id for the latest session).'
+      : openedLocalBrowser
+        ? 'The form was opened in a browser window on the user PC, but nobody submitted within wait_seconds. ' +
+          'Give form_url to the user as a fallback; when they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
+          'If this call was cut off on your side, grill_result without session_id fetches the latest session.'
+        : 'Give form_url to the user and ask them to open it, answer, and submit. ' +
+          'When they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
+          'If they reply before submitting, call grill_result with wait_seconds to wait for their submission. ' +
+          'If this call was cut off on your side, grill_result without session_id fetches the latest session.';
   }
   return payload;
 }
@@ -307,6 +310,7 @@ function callTool(name, args) {
 }
 function extract(params) {
   if (!params) return null;
+  if (params.session_id || params.questions) return params;
   var sc = (params.tool && params.tool.structuredContent) || params.structuredContent || (params.result && params.result.structuredContent);
   if (sc) return sc;
   var content = (params.tool && params.tool.content) || params.content || [];
@@ -424,17 +428,30 @@ async function onSubmit(ev) {
       await callTool('grill_submit', { session_id: state.session_id, answers: answers });
     }
     showDone();
+    // Nudge the conversation so the model continues without the user typing anything:
+    // ChatGPT triggers a new turn from sendFollowUpMessage; other hosts accept a ui/message.
+    try {
+      var note = 'Jawaban grill sudah saya kirim. Panggil grill_result(session_id="' + state.session_id + '") untuk mengambilnya.';
+      if (window.openai && typeof window.openai.sendFollowUpMessage === 'function') {
+        await window.openai.sendFollowUpMessage({ role: 'user', content: [{ type: 'text', text: note }] });
+      } else {
+        send({ jsonrpc: '2.0', method: 'ui/message', params: { role: 'user', content: [{ type: 'text', text: note }] } });
+      }
+    } catch (e) {}
   } catch (e) {
     showError('Gagal mengirim jawaban. Coba lagi.');
   }
 }
+function tryOpenaiOutput() {
+  if (state || !window.openai || !window.openai.toolOutput) return;
+  var sc = extract(window.openai.toolOutput);
+  if (sc) render(sc);
+}
 window.addEventListener('load', function () {
-  if (window.openai && window.openai.toolOutput) {
-    var sc = window.openai.toolOutput.structuredContent || extract(window.openai.toolOutput);
-    if (sc) render(sc);
-  }
+  tryOpenaiOutput();
   resize();
 });
+setInterval(tryOpenaiOutput, 700);
 `;
   return [
     '<!doctype html>',
@@ -468,7 +485,7 @@ export function registerGrillTools(server) {
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there, and this call WAITS (wait_seconds, default 110) for the in-chat submission, returning the answers directly. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
+        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there: the form appears in the chat and this call returns at once (status pending); after the user submits in the form, fetch the answers with grill_result. Pass wait_seconds > 0 only to block this call for the submission instead. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
       _meta: { ui: { resourceUri: GRILL_UI_URI } },
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
@@ -485,7 +502,7 @@ export function registerGrillTools(server) {
           .min(0)
           .max(MAX_WAIT_SECONDS)
           .optional()
-          .describe('How long to wait for the submission (default 110 when the local browser opens; 0 returns the link at once). Max 110 to stay inside the HTTP request timeout.'),
+          .describe('How long to wait for the submission (default 110 for link/pop-up surfaces, 0 for inline; 0 returns at once). Max 110 to stay inside the HTTP request timeout.'),
         open_local: z
           .boolean()
           .default(true)
@@ -510,10 +527,10 @@ export function registerGrillTools(server) {
       }
       // Waiting only makes sense once the human can actually see the form: inline UI in chat,
       // the local browser opened, or the model explicitly asked to wait.
-      let waitSeconds = input.wait_seconds ?? 110;
+      let waitSeconds = input.wait_seconds ?? (input.surface === 'inline' ? 0 : 110);
       if (!openedLocalBrowser && input.surface !== 'inline' && input.wait_seconds === undefined) waitSeconds = 0;
       const current = await waitAndLoad(session, waitSeconds, extra?.signal);
-      const payload = resultPayload(current, { openedLocalBrowser });
+      const payload = resultPayload(current, { openedLocalBrowser, surface: input.surface });
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
         structuredContent: payload,
