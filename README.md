@@ -177,9 +177,7 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
    Either way the call **waits** (`wait_seconds`, default 110, max 110) and returns the answers
    directly, so the AI continues its turn automatically — the human never has to say anything in
    the chat. Answers are stored server-side in `logs/grill-sessions/` (they survive a restart)
-   and are never put into the audit log. If `path` is given, the answers are also saved into
-   that project at submit time (`<project>/.mymcp/grill/<stamp>-<session>.md` plus a `log.md`
-   line), so the next AI in the relay finds them; the result then carries `saved_to`.
+   and are never put into the audit log.
 3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` and the AI
    shows the link instead. After submitting from that link, the done page focuses the chat tab
    that opened it and closes itself; when there is no opener tab it stays put with a manual

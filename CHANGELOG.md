@@ -14,8 +14,7 @@ All notable changes to PC MCP are documented here.
   inline UI (Gemini) `grill_ask` opens the form in the PC's default browser
   (`MCP_GRILL_OPEN_LOCAL=0` disables) and waits (`wait_seconds`, default 110, max 110), with the
   `form_url` link as timeout fallback (`grill_result` can also wait, default 60s, and without
-  `session_id` it fetches the latest session, recovering from a client-side timeout). With
-  `path`, answers are also saved per project under `<project>/.mymcp/grill/`. After a
+  `session_id` it fetches the latest session, recovering from a client-side timeout). After a
   link submission the done page focuses the opener chat tab and closes itself, or stays put with
   a manual instruction when there is no opener. Sessions persist in `logs/grill-sessions/` with a
   per-session token (hash only, masked in the HTTP log) and expire after `MCP_GRILL_TTL_MS`

@@ -471,16 +471,15 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     inlineResult.text,
   );
 
-  // Per-project save: answers land in <project>/.mymcp/grill/ and survive the session store.
+  // Session-store only: answers live in logs/grill-sessions/, never in the project folder.
   const savedAsk = await api.call('grill_ask', {
-    path: 'handoff-demo',
     agent: 'gemini',
     title: 'Grill tujuan',
     wait_seconds: 0,
     open_local: false,
     questions: [{ id: 'dest', prompt: 'Tujuan?', type: 'text', required: true }],
   });
-  check('grill_ask with a project path returns pending', savedAsk.ok && /"status":"pending"/.test(savedAsk.text), savedAsk.text);
+  check('grill_ask returns pending', savedAsk.ok && /"status":"pending"/.test(savedAsk.text), savedAsk.text);
   let savedPayload = {};
   try {
     savedPayload = JSON.parse(savedAsk.text);
@@ -495,14 +494,14 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   });
   const savedFetched = await api.call('grill_result', { session_id: savedPayload.session_id, wait_seconds: 0 });
   check(
-    'grill_result reports saved_to inside the project',
-    savedFetched.ok && savedFetched.text.includes('.mymcp') && savedFetched.text.includes('grill/') && savedFetched.text.includes('rapikan relay'),
+    'grill_result returns the answers from the session store',
+    savedFetched.ok && savedFetched.text.includes('rapikan relay'),
     savedFetched.text,
   );
   const grillFiles = await fs.readdir(path.join(demo, '.mymcp', 'grill')).catch(() => []);
-  check('grill answers saved per project', grillFiles.length >= 1, grillFiles.join(','));
-  const savedMd = grillFiles.length ? await fs.readFile(path.join(demo, '.mymcp', 'grill', grillFiles[0]), 'utf8').catch(() => '') : '';
-  check('saved grill file contains question and answer', savedMd.includes('Tujuan?') && savedMd.includes('rapikan relay'), savedMd.slice(0, 300));
+  check('grill answers are not written into the project', grillFiles.length === 0, grillFiles.join(','));
+  const sessionOnDisk = await fs.readFile(path.join(root, 'test-logs', 'grill-sessions', `${savedPayload.session_id}.json`), 'utf8').catch(() => '');
+  check('answered session persists in the session store', sessionOnDisk.includes('rapikan relay'), sessionOnDisk.slice(0, 200));
 
   const latest = await api.call('grill_result', { wait_seconds: 0 });
   check('grill_result without session_id fetches the latest session', latest.ok && latest.text.includes('rapikan relay'), latest.text.slice(0, 300));

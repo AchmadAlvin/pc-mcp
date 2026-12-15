@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { auditSafe, requestContext, resolveInside, toRelative } from '../safety.js';
+import { requestContext } from '../safety.js';
 import { json, tool } from '../result.js';
 
 // Grill: the model composes structured questions, this server hosts a small form page for them,
@@ -150,13 +150,6 @@ async function createSession(input) {
   await pruneOldSessions();
   const id = `grill_${crypto.randomBytes(9).toString('base64url')}`;
   const now = new Date();
-  let projectPath = null;
-  const rawPath = String(input.path ?? '').trim();
-  if (rawPath) {
-    projectPath = resolveInside(rawPath);
-    const stat = await fsp.stat(projectPath).catch(() => null);
-    if (!stat?.isDirectory()) throw new Error(`grill path "${rawPath}" is not an existing folder.`);
-  }
   const session = {
     id,
     token_hash: hashToken(formTokenFor(id)),
@@ -164,8 +157,6 @@ async function createSession(input) {
     context: String(input.context ?? '').trim(),
     agent: String(input.agent ?? 'ai').trim() || 'ai',
     questions: normalizeQuestions(input.questions),
-    project_path: projectPath,
-    saved_to: null,
     status: 'pending',
     answers: null,
     created_at: now.toISOString(),
@@ -180,88 +171,6 @@ async function loadLatestSession() {
   const sessions = await listSessions();
   sessions.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
   return sessions[0] ?? null;
-}
-
-// One project save at a time, same reason as the handoff board: two answers landing together
-// must not interleave log.md appends.
-const projectChains = new Map();
-function serializeProject(key, fn) {
-  const previous = projectChains.get(key) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
-  const tail = run.catch(() => {}).then(() => {
-    if (projectChains.get(key) === tail) projectChains.delete(key);
-  });
-  projectChains.set(key, tail);
-  return run;
-}
-
-async function gitOut(cwd, args) {
-  try {
-    const { stdout } = await execFileAsync('git', args, { cwd, timeout: 10_000, windowsHide: true });
-    return stdout.trimEnd();
-  } catch {
-    return '';
-  }
-}
-
-async function ensureBoardExcluded(projectDir) {
-  const rel = (await gitOut(projectDir, ['rev-parse', '--git-path', 'info/exclude'])).trim();
-  if (!rel) return;
-  const file = path.resolve(projectDir, rel);
-  let current = '';
-  try {
-    current = await fsp.readFile(file, 'utf8');
-  } catch {
-    // new file below
-  }
-  if (current.split(/\r?\n/).some((line) => line.trim() === '.mymcp/' || line.trim() === '.mymcp')) return;
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.appendFile(file, `${current && !current.endsWith('\n') ? '\n' : ''}.mymcp/\n`, 'utf8');
-}
-
-function formatAnswer(value) {
-  if (value == null || value === '') return '(tidak dijawab)';
-  if (Array.isArray(value)) return value.join(', ') || '(tidak dijawab)';
-  return String(value);
-}
-
-// Save the answered grill into the project handoff (<project>/.mymcp/grill/<stamp>-<id>.md plus
-// one log.md line), so the next AI in the relay finds the decisions without the session file.
-async function saveGrillToProject(session) {
-  if (!session.project_path || session.status !== 'answered') return null;
-  const store = path.join(session.project_path, '.mymcp');
-  const grillDir = path.join(store, 'grill');
-  await fsp.mkdir(grillDir, { recursive: true });
-  const stamp = String(session.answered_at ?? new Date().toISOString()).slice(0, 19).replace(/[:T]/g, '-');
-  const file = path.join(grillDir, `${stamp}-${session.id}.md`);
-  const lines = [
-    `# Grill: ${session.title}`,
-    '',
-    `Session: ${session.id} | Agent: ${session.agent}`,
-    `Created: ${session.created_at} | Answered: ${session.answered_at}`,
-    '',
-  ];
-  if (session.context) lines.push(session.context, '');
-  for (const question of session.questions) {
-    lines.push(`## ${question.prompt}`, '', formatAnswer(session.answers?.[question.id]), '');
-  }
-  const text = lines.join('\n');
-  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  await fsp.writeFile(tmp, text, 'utf8');
-  await fsp.rename(tmp, file);
-
-  const logFile = path.join(store, 'log.md');
-  let logText = '';
-  try {
-    logText = await fsp.readFile(logFile, 'utf8');
-  } catch {
-    // first grill in this project
-  }
-  const logStamp = String(session.answered_at ?? new Date().toISOString()).slice(0, 16).replace('T', ' ');
-  const logLine = `${logStamp}Z | ${session.agent} | grill: ${session.title} -> grill/${path.basename(file)}`;
-  await fsp.writeFile(logFile, `${logText && !logText.endsWith('\n') ? `${logText}\n` : logText}${logLine}\n`, 'utf8');
-  await ensureBoardExcluded(session.project_path).catch(() => {});
-  return toRelative(file);
 }
 
 // In-process wakeup for a grill_ask that is currently waiting on this session.
@@ -316,7 +225,6 @@ function resultPayload(session, { openedLocalBrowser = false } = {}) {
   };
   if (session.status === 'answered') {
     payload.answered_at = session.answered_at;
-    payload.saved_to = session.saved_to ?? null;
     payload.answers = session.questions.map((question) => ({
       id: question.id,
       prompt: question.prompt,
@@ -550,17 +458,12 @@ export function registerGrillTools(server) {
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there, and this call WAITS (wait_seconds, default 100) for the in-chat submission, returning the answers directly. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If path is given, the answers are saved into that project .mymcp/grill/ the moment the human submits, so the relay survives even if this call is cut off; then call grill_result without session_id to fetch the latest session.',
+        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there, and this call WAITS (wait_seconds, default 100) for the in-chat submission, returning the answers directly. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
       _meta: { ui: { resourceUri: GRILL_UI_URI } },
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
         context: z.string().max(2000).optional().describe('Optional paragraph shown above the questions.'),
         agent: z.string().max(60).default('ai').describe('Who you are, e.g. "gemini".'),
-        path: z
-          .string()
-          .max(500)
-          .optional()
-          .describe('Project folder this grill is about (same path style as project_open). If given, the answers are saved to <project>/.mymcp/grill/ when submitted, for the next AI in the relay.'),
         questions: z
           .array(questionSchema)
           .min(1)
@@ -635,7 +538,7 @@ export function registerGrillTools(server) {
     {
       title: 'Fetch grill answers',
       description:
-        'Fetch the answers for a grill_ask session. Call this when the human says they are done (e.g. "lanjut"). Returns status "answered" with the answers (and saved_to when the grill was saved into a project), "pending" with form_url while waiting, or "expired". session_id is optional: omit it to fetch the most recent session — use that when a grill_ask call was cut off by your client timeout and you no longer have its result. By default it waits up to wait_seconds for the human to submit the form, so if they replied before answering, their submission completes this call and you continue automatically.',
+        'Fetch the answers for a grill_ask session. Call this when the human says they are done (e.g. "lanjut"). Returns status "answered" with the answers, "pending" with form_url while waiting, or "expired". session_id is optional: omit it to fetch the most recent session — use that when a grill_ask call was cut off by your client timeout and you no longer have its result. By default it waits up to wait_seconds for the human to submit the form, so if they replied before answering, their submission completes this call and you continue automatically.',
       inputSchema: {
         session_id: z.string().min(1).max(80).optional().describe('The session_id returned by grill_ask. Omit to fetch the latest session.'),
         wait_seconds: z
@@ -928,16 +831,6 @@ export async function applyAnswersToSession(session, body) {
   session.answers = answers;
   session.answered_at = new Date().toISOString();
   await saveSession(session);
-  if (session.project_path) {
-    const savedTo = await serializeProject(session.project_path, () => saveGrillToProject(session)).catch((error) => {
-      auditSafe({ event: 'grill_project_save_failed', session_id: session.id, error: error?.message ?? String(error) });
-      return null;
-    });
-    if (savedTo) {
-      session.saved_to = savedTo;
-      await saveSession(session).catch(() => {});
-    }
-  }
   notifyWaiters(session.id);
   return { code: 200 };
 }
