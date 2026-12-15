@@ -31,17 +31,18 @@ LANGKAH 2 - Konfigurasi (sekali saja)
 
 LANGKAH 3 - Pakai
   baton            nyalakan Baton (tanpa membuka jendela terminal baru)
+  baton_connect    tampilkan URL MCP untuk ditempel ke AI (-Copy untuk menyalin)
   baton_health     cek sehat/tidak (lokal, publik, task, jumlah tools)
   baton_refresh    restart server
   baton_autostart  nyala otomatis tiap login Windows (tanpa jendela)
   baton_stop       pause (server menjawab 503); baton_stop -Hard = matikan total
   baton_help       panduan ini
 
-LANGKAH 4 - Hubungkan ke AI
-  Di Gemini / Claude / ChatGPT, tambahkan custom connector / MCP dengan URL:
-    https://<domainmu>/t/<MCP_TOKEN>/mcp
-  Nama connector: Baton. Setelah mengubah .env atau menambah tools, mulai chat baru
-  karena klien bisa menyimpan daftar tool lama.
+LANGKAH 4 — Hubungkan ke AI
+  Jalankan baton_connect untuk menampilkan URL-nya, lalu di Gemini / Claude / ChatGPT
+  tambahkan custom connector / MCP dengan URL tersebut. Nama connector: Baton.
+  Setelah mengubah .env atau menambah tools, mulai chat baru karena klien bisa
+  menyimpan daftar tool lama.
 
 Catatan: token adalah kunci akses ke PC kamu. Jangan kirim ke siapa pun.
 '@

@@ -111,6 +111,7 @@ Reopen the terminal, then:
 | Command | What it does |
 | --- | --- |
 | `baton` | Start Baton (server + tunnel, no new window) and clear the pause switch |
+| `baton_connect` | Print the MCP connector URL(s) to paste into your AI (`-Copy` copies the public one) |
 | `baton_health` | Health check: local, public, scheduled tasks, processes, tool count |
 | `baton_refresh` | Restart the server process |
 | `baton_autostart` | Start automatically at every Windows logon (hidden tasks + watchdog) |
