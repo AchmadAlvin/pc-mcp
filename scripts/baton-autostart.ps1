@@ -22,10 +22,7 @@ if ($Off) {
   exit 0
 }
 
-if (-not (Test-Path (Join-Path $root '.env'))) {
-  Write-Host 'File .env belum ada. Jalankan dulu: baton_setup' -ForegroundColor Yellow
-  exit 1
-}
+Assert-BatonConfigured | Out-Null
 
 $tunnelMode = Get-BatonTunnelMode
 $configPath = Join-Path $root '.cloudflared\config.yml'

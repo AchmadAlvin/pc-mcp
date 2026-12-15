@@ -8,15 +8,11 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'baton-common.ps1')
 $root = $script:BatonRoot
 
+Assert-BatonConfigured | Out-Null
 $token = Get-BatonEnvValue 'MCP_TOKEN' ''
 $port = Get-BatonPort
 $publicHost = Get-BatonEnvValue 'PUBLIC_HOST' ''
 $name = Get-BatonEnvValue 'MCP_NAME' 'Baton'
-
-if (-not $token) {
-  Write-Host '.env tidak ditemukan / MCP_TOKEN kosong. Jalankan: baton_setup' -ForegroundColor Yellow
-  exit 1
-}
 
 Write-Host '== Connector Baton ==' -ForegroundColor Cyan
 Write-Host "Nama connector di AI: $name"

@@ -2,28 +2,31 @@
 $ErrorActionPreference = 'Continue'
 
 $help = @'
-BATON - mulai dari terminal, langkah demi langkah
+BATON - panduan singkat dari terminal
 
 SYARAT (cek dulu sebelum mulai)
-  [ ] Windows 10 / 11
-  [ ] Node.js 20+          cek: node --version
-  [ ] Git                  cek: git --version        (untuk update/rollback)
-  [ ] cloudflared          cek: cloudflared --version (untuk URL publik)
-  [ ] Opsional: Chrome (browser_*), ripgrep (code_search), Poppler (PDF)
-  [ ] Opsional: domain Cloudflare untuk URL publik yang tetap
+  Wajib   : Windows 10/11, Node.js 20+ (node --version), npm
+  Opsional: Git (baton_update / baton_rollback)
+            cloudflared (URL publik)            winget install Cloudflare.cloudflared
+            Chrome (browser_*)                  winget install Google.Chrome
+            ripgrep (code_search cepat)         winget install BurntSushi.ripgrep.MSVC
+            Poppler (pdf_text)                  winget install oschwartz10612.Poppler
+  Opsional: domain Cloudflare untuk URL publik yang tetap
+  Cek otomatis + praktik konfigurasi: baton_setup
 
-LANGKAH 1 - Setup (sekali saja)
-  Dari folder repo ini:
-    powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1
-  Atau, kalau terminal ini sudah punya perintah baton_*:
+LANGKAH 1 - Setup (sekali saja, dipandu interaktif)
     baton_setup
-  Setup akan: cek syarat, membuat .env + token, memasang npm, dan memasang
-  perintah baton_* ke PATH. Setelah itu tutup terminal, buka terminal baru.
-
-  URL publik tetap (opsional, disarankan):
-    cloudflared tunnel login
-    powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname <domainmu>
-    baton_autostart
+  Di dalamnya kamu dibimbing langkah demi langkah sekaligus praktik:
+    0. cek prasyarat (Node 20+, npm, Git, cloudflared, ...)
+    1. pilih folder sandbox, mode akses, port, akses publik, token  -> .env
+    2. pasang dependensi npm
+    3. pasang perintah baton_* ke PATH
+    4. login + buat tunnel bernama bila memilih URL tetap
+    5. langsung coba nyalakan dan cek sehat
+  Setelah selesai: tutup terminal, buka terminal BARU.
+  Nilai bisa juga diberikan lewat flag, contoh:
+    baton_setup -Root "C:\Users\You\Documents\Projects" -Mode standard
+    baton_setup -PublicHost "mcp.domainmu.com" -Tunnel
 
 LANGKAH 2 - Nyalakan
     baton
@@ -37,23 +40,30 @@ LANGKAH 3 - Hubungkan ke AI
   Claude, atau ChatGPT. Nama connector: Baton.
   Setelah menambah tool atau mengubah .env, mulai chat baru.
 
-PERINTAH HARIAN
-    baton            nyalakan (hidden, tanpa jendela)
-    baton_end        matikan total + matikan autostart
-    baton_health     cek lokal, publik, proses, jumlah tools
-    baton_connect    tampilkan URL connector (-Copy menyalin URL publik)
-    baton_refresh    restart server
-    baton_status     status detail (tunnel, DNS, log terakhir)
-    baton_logs       potongan log server / tunnel / watchdog
-    baton_tools      daftar tool yang terdaftar
-    baton_grill      daftar sesi grill (-ClearExpired untuk yang kedaluwarsa)
-    baton_help       panduan ini
-
-AUTOSTART
-    baton_autostart       nyala otomatis tiap login Windows (hidden)
-    baton_autostart -Off  matikan autostart (sesi yang sedang jalan tetap jalan)
-    baton_stop            pause sementara (server menjawab 503)
-    baton_resume          lepas pause tanpa restart
+DAFTAR PERINTAH / SINTAKS
+  Dua cara penulisan yang setara: `baton <perintah>` atau `baton_<perintah>`.
+    baton                    nyalakan (hidden, tanpa jendela)
+    baton version            versi terpasang + status singkat
+    baton help               panduan ini
+    baton setup              setup awal dipandu (prasyarat + praktik konfigurasi)
+    baton connect            cetak URL connector (-Copy menyalin URL publik)
+    baton health             cek lokal, publik, autostart, proses, jumlah tools
+    baton refresh            restart server
+    baton end                matikan total + matikan autostart
+    baton autostart          nyala otomatis tiap login Windows (hidden)
+    baton autostart off      matikan autostart (yang sedang jalan tetap jalan)
+    baton stop               pause sementara (server menjawab 503)
+    baton stop hard          hentikan proses, setelan autostart dipertahankan
+    baton resume             lepas pause tanpa restart
+    baton status             status detail (tunnel, DNS, log terakhir)
+    baton logs               potongan log server / tunnel / watchdog
+    baton tools              daftar tool MCP yang terdaftar
+    baton grill              daftar sesi grill (tambah -ClearExpired untuk hapus)
+    baton update             cek update (tidak mengubah apa pun)
+    baton update -Apply      pasang update + test + restart, rollback bila gagal
+    baton rollback           kembali ke versi terakhir yang baik
+  Bentuk lengkap juga tersedia: baton_version, baton_help, baton_end, dst.
+  Belum dikonfigurasi? Perintah apa pun akan mengarahkanmu ke baton_setup.
 
 GRILL (tanya jawab terstruktur)
   Claude / ChatGPT : memakai pilihan interaktif bawaan mereka
@@ -61,11 +71,6 @@ GRILL (tanya jawab terstruktur)
   Gemini           : memakai form web di tab baru; setelah dikirim, tab form
                      menutup sendiri dan kembali ke chat yang memintanya.
   Semua jawaban tersimpan di server (logs\grill-sessions), bukan di folder proyek.
-
-UPDATE
-    baton_update          cek update (tidak mengubah apa pun)
-    baton_update -Apply   pasang update + test + restart, rollback otomatis bila gagal
-    baton_rollback        kembali ke versi terakhir yang baik
 
 Catatan: token di .env adalah kunci akses ke PC kamu. Jangan dibagikan.
 '@

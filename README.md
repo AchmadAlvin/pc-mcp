@@ -71,8 +71,10 @@ winget install BurntSushi.ripgrep.MSVC
 git clone https://github.com/AchmadAlvin/pc-mcp.git
 cd pc-mcp
 
-# One-time setup: checks Node 20+/Git/cloudflared, writes .env with a fresh
-# token, installs npm dependencies, and puts the baton_* commands on PATH.
+# One-time setup: a guided, hands-on wizard. It checks the prerequisites
+# (Node 20+/Git/cloudflared), walks through sandbox folder, mode, port, public
+# access and token, writes .env, installs npm dependencies, puts the baton_*
+# commands on PATH, sets up the named tunnel if chosen, and offers to start Baton.
 powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1
 ```
 
@@ -82,11 +84,17 @@ Close that terminal, open a new one (so the new commands are on PATH), then:
 baton             # start Baton in the background - no terminal window stays open
 baton_connect     # print the connector URL to paste into Gemini / Claude / ChatGPT
 baton_health      # confirm local + public health and the tool count
+baton version     # show installed version + quick status
 ```
 
 `baton` starts the server, the tunnel and the watchdog as hidden processes and returns. You can
 close the terminal; nothing keeps running in a console window. `baton_health` shows whether the
-public URL is reachable.
+public URL is reachable. If the install is not configured yet, any baton command prints the
+reason and points to `baton_setup` instead of failing with a bare error. `baton_setup` also
+accepts flags for unattended installs (`-Root`, `-Mode`, `-Port`, `-PublicHost`, `-Tunnel`,
+`-SkipNpm`, `-SkipPath`, `-Start`, `-NoStart`). An existing `.env` is patched only for the flags
+you pass; `-Force` rewrites it from flags/defaults and keeps the existing token unless
+`-NewToken` is given.
 
 What happens at reboot is explicit:
 
@@ -108,27 +116,30 @@ prerequisites):
 powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1
 ```
 
-Reopen the terminal, then:
+Reopen the terminal, then (every command works both as `baton <perintah>` and
+`baton_<perintah>`, for example `baton health` = `baton_health`):
 
 | Command | What it does |
 | --- | --- |
-| `baton` | Start Baton hidden (server + tunnel + watchdog), clear the pause switch, print the connector hint |
-| `baton_end` | Stop everything and disable autostart (`-KeepAutostart` keeps the logon start) |
-| `baton_setup` | One-command install: prerequisites, `.env` + token, npm, PATH |
-| `baton_connect` | Print the MCP connector URL(s) to paste into your AI (`-Copy` copies the public one) |
-| `baton_health` | Health check: local, public, autostart, processes, tool count |
-| `baton_refresh` | Restart the server process |
-| `baton_autostart` | Opt in to starting at every Windows logon (hidden tasks + watchdog); `-Off` disables |
-| `baton_stop` | Pause the server (answers 503); `baton_stop -Hard` stops it fully |
-| `baton_resume` | Clear the pause switch without restarting |
-| `baton_status` / `baton_logs` | Detailed status (tunnel/DNS, log tails) / log tails |
-| `baton_tools` | List the currently registered MCP tools |
-| `baton_grill` | List grill sessions (`-ClearExpired` removes expired ones) |
-| `baton_update` / `baton_rollback` | Safe update check/apply and rollback wrappers |
-| `baton_help` | Short step-by-step tutorial: prerequisites, configuration, daily use |
+| `baton` / `baton start` | Start Baton hidden (server + tunnel + watchdog), clear the pause switch, print the connector hint |
+| `baton version` (`baton_version`) | Show installed version, Node version and quick status |
+| `baton help` (`baton_help`) | Short step-by-step tutorial: prerequisites, setup, syntax list, daily use |
+| `baton setup` (`baton_setup`) | Guided, hands-on setup: prerequisites check, step-by-step `.env` prompts, npm, PATH, tunnel, try start + health |
+| `baton end` (`baton_end`) | Stop everything and disable autostart (`-KeepAutostart` keeps the logon start) |
+| `baton connect` (`baton_connect`) | Print the MCP connector URL(s) to paste into your AI (`-Copy` copies the public one) |
+| `baton health` (`baton_health`) | Health check: local, public, autostart, processes, tool count |
+| `baton refresh` (`baton_refresh`) | Restart the server process |
+| `baton autostart` (`baton_autostart`) | Opt in to starting at every Windows logon (hidden tasks + watchdog); `baton autostart off` / `-Off` disables |
+| `baton stop` (`baton_stop`) | Pause the server (answers 503); `baton stop hard` / `-Hard` stops it fully |
+| `baton resume` (`baton_resume`) | Clear the pause switch without restarting |
+| `baton status` / `baton logs` | Detailed status (tunnel/DNS, log tails) / log tails |
+| `baton tools` (`baton_tools`) | List the currently registered MCP tools |
+| `baton grill` (`baton_grill`) | List grill sessions (`-ClearExpired` removes expired ones) |
+| `baton update` / `baton rollback` | Safe update check/apply and rollback wrappers |
 
-`baton_help` is the five-minute version of this README: requirements first, then first start,
-connector setup, daily commands and optional autostart.
+Unconfigured installs never fail silently: commands that need `.env` print what is missing and
+point to `baton_setup`. `baton_help` is the five-minute version of this README: requirements
+first, then guided setup, syntax list, daily commands and optional autostart.
 
 ---
 
@@ -631,8 +642,9 @@ src/
   tools/project.js         handoff board: project_open, project_checkpoint
   tools/grill.js           grill_ask / grill_result + hosted form page
 scripts/
-  baton-setup.ps1          one-command install: prerequisites, .env + token, npm, PATH
-  baton-common.ps1         shared helpers for the baton_* commands
+  baton-setup.ps1          guided hands-on setup (prerequisites, .env, npm, PATH, tunnel, try start)
+  baton-version.ps1        version + quick status (`baton version`)
+  baton-common.ps1         shared helpers for the baton_* commands (incl. unconfigured guidance)
   baton-start.ps1          hidden start of server + tunnel + watchdog
   baton-end.ps1            full stop and disable autostart
   baton-autostart.ps1      opt in/out of starting at Windows logon

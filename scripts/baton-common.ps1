@@ -24,6 +24,49 @@ function Get-BatonPort {
   return [int](Get-BatonEnvValue 'PORT' '8787')
 }
 
+function Get-BatonVersion {
+  $pkg = Join-Path $script:BatonRoot 'package.json'
+  if (Test-Path $pkg) {
+    try {
+      $parsed = Get-Content $pkg -Raw | ConvertFrom-Json
+      if ($parsed.version) { return [string]$parsed.version }
+    } catch { }
+  }
+  return 'unknown'
+}
+
+function Test-BatonConfigured {
+  $envPath = Join-Path $script:BatonRoot '.env'
+  if (-not (Test-Path $envPath)) { return $false }
+  $token = Get-BatonEnvValue 'MCP_TOKEN' ''
+  if (-not $token -or $token.Length -lt 16) { return $false }
+  return $true
+}
+
+# Every command that needs .env calls this. Instead of a bare error, an unconfigured install
+# points to the guided, hands-on setup. Exits with code 1 so scripts/CI see the failure.
+function Assert-BatonConfigured {
+  if (Test-BatonConfigured) { return $true }
+  $envPath = Join-Path $script:BatonRoot '.env'
+  Write-Host ''
+  Write-Host 'Baton belum dikonfigurasi di PC ini.' -ForegroundColor Yellow
+  if (-not (Test-Path $envPath)) {
+    Write-Host '  Penyebab : file .env belum ada.' -ForegroundColor Yellow
+  } else {
+    Write-Host '  Penyebab : MCP_TOKEN di .env kosong atau terlalu pendek.' -ForegroundColor Yellow
+  }
+  Write-Host ''
+  Write-Host 'Jalankan panduan setup langkah demi langkah (sekaligus praktik konfigurasi):' -ForegroundColor Cyan
+  Write-Host '  baton_setup' -ForegroundColor Green
+  Write-Host '  (atau dari folder repo: powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1)' -ForegroundColor DarkGray
+  Write-Host ''
+  Write-Host 'Isi panduannya: cek prasyarat -> pilih folder sandbox -> pilih mode -> port ->' -ForegroundColor DarkGray
+  Write-Host 'akses publik -> token -> pasang npm & perintah -> coba nyalakan & cek sehat.' -ForegroundColor DarkGray
+  Write-Host 'Prasyarat dan daftar semua perintah: baton_help' -ForegroundColor DarkGray
+  Write-Host ''
+  exit 1
+}
+
 function Test-BatonLocalHealth {
   param([int]$TimeoutSec = 3)
   $port = Get-BatonPort

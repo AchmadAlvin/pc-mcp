@@ -43,9 +43,11 @@ if ($entries -contains $terminalDir) {
 
 Write-Host ''
 Write-Host 'Perintah yang tersedia:' -ForegroundColor Cyan
-Write-Host '  baton, baton_setup, baton_end, baton_health, baton_connect, baton_refresh'
-Write-Host '  baton_autostart, baton_stop, baton_resume, baton_status, baton_logs'
-Write-Host '  baton_tools, baton_grill, baton_update, baton_rollback, baton_help'
+Write-Host '  baton (start), baton version, baton help, baton setup, baton end'
+Write-Host '  baton health, baton connect, baton refresh, baton autostart [off]'
+Write-Host '  baton stop [hard], baton resume, baton status, baton logs, baton tools'
+Write-Host '  baton grill, baton update, baton rollback'
+Write-Host '  Bentuk lengkap: baton_setup, baton_version, baton_health, baton_help, dst.'
 Write-Host ''
 Write-Host 'Selesai. Tutup terminal ini, buka lagi, lalu coba: baton_help' -ForegroundColor Green
 Write-Host 'Belum punya .env? Jalankan: baton_setup' -ForegroundColor Green

@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'baton-common.ps1')
 $root = $script:BatonRoot
 Set-Location $root
+Assert-BatonConfigured | Out-Null
 
 $failed = $false
 function Tag([bool]$Ok, [string]$Label) {

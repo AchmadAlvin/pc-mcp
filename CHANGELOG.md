@@ -2,6 +2,37 @@
 
 All notable changes to PC MCP are documented here.
 
+## 0.8.0 - 2026-12-15
+
+### Added
+
+- `baton version` / `baton_version`: prints the installed version, Node.js version, the repo
+  folder and a one-line status (running with mode, stopped, or not configured yet).
+- `baton <perintah>` subcommand syntax in the launcher (`terminal\baton.cmd`): every command can
+  be written as `baton health`, `baton connect`, `baton setup`, `baton autostart off`,
+  `baton stop hard`, etc., equivalent to `baton_<perintah>`. An unknown subcommand prints a
+  short hint pointing at `baton help`.
+- **Guided, hands-on `baton_setup`**: when run in an interactive terminal it now teaches and
+  configures step by step - prerequisites checklist (with install commands for missing optional
+  tools and a clear stop/instructions when Node 20+ or npm is missing), sandbox folder, access
+  mode with explanations, local port, public access choice (fixed Cloudflare hostname / quick
+  tunnel / local only), token handling, `.env` write, npm, PATH install, named tunnel login +
+  DNS setup, then offers to start Baton and run the health check. Existing `.env` values are
+  shown (never the token) and can be kept or reconfigured; the token is preserved unless
+  `-NewToken` is given. Non-interactive flags (`-Root`, `-Mode`, `-Port`, `-PublicHost`,
+  `-Tunnel`, `-Force`, `-SkipNpm`, `-SkipPath`, `-Start`, `-NoStart`, `-NonInteractive`, and
+  `-Prompt` for scripted prompt tests) keep unattended installs working.
+- **Unconfigured guidance everywhere**: `baton-common.ps1` gained `Assert-BatonConfigured`.
+  Commands that need `.env` (start, health, connect, refresh, autostart, stop, resume, status,
+  tools) now print what is missing (no `.env` or too-short token) and direct the user to
+  `baton_setup` with a summary of what the wizard will do, instead of a bare error.
+
+### Changed
+
+- `baton_help` is now a concise syntax reference: prerequisites first, then the three steps
+  (guided setup, start, connect) and the full list of commands in both `baton <perintah>` and
+  `baton_<perintah>` forms.
+
 ## 0.7.0 - 2026-12-15
 
 ### Changed

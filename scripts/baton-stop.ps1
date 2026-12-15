@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'baton-common.ps1')
 $root = $script:BatonRoot
 Set-Location $root
+Assert-BatonConfigured | Out-Null
 
 if ($Hard) {
   & (Join-Path $PSScriptRoot 'baton-end.ps1') -KeepAutostart

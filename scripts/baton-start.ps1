@@ -16,19 +16,7 @@ function Say([string]$Message, [string]$Color = '') {
   if ($Color) { Write-Host $Message -ForegroundColor $Color } else { Write-Host $Message }
 }
 
-if (-not (Test-Path (Join-Path $root '.env'))) {
-  Write-Host 'Baton belum dikonfigurasi: file .env tidak ada.' -ForegroundColor Yellow
-  Write-Host 'Jalankan sekali: baton_setup' -ForegroundColor Yellow
-  Write-Host 'Panduan lengkap: baton_help' -ForegroundColor Yellow
-  exit 1
-}
-
-$token = Get-BatonEnvValue 'MCP_TOKEN' ''
-if (-not $token -or $token.Length -lt 16) {
-  Write-Host 'MCP_TOKEN di .env kosong atau terlalu pendek.' -ForegroundColor Yellow
-  Write-Host 'Jalankan: baton_setup   (membuat token baru bila perlu)' -ForegroundColor Yellow
-  exit 1
-}
+Assert-BatonConfigured | Out-Null
 
 if (Test-Path (Join-Path $root 'PAUSE')) {
   Remove-Item (Join-Path $root 'PAUSE') -Force -ErrorAction SilentlyContinue
