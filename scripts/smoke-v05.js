@@ -358,6 +358,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   // Waiting first call: grill_ask blocks until the form is submitted, then returns the answers
   // (in production the form is opened in the local browser first; in tests the session token is
   // derived from the stored session file, exactly like the server derives it).
+  const askStartedAt = Date.now() - 5000;
   const askWaiting = api.call('grill_ask', {
     wait_seconds: 10,
     open_local: false,
@@ -367,17 +368,24 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   for (let attempt = 0; attempt < 25 && !askToken; attempt += 1) {
     await sleep(200);
     const files = await fs.readdir(path.join(root, 'test-logs', 'grill-sessions')).catch(() => []);
+    let newest = null;
     for (const file of files) {
       if (!file.endsWith('.json')) continue;
       try {
         const stored = JSON.parse(await fs.readFile(path.join(root, 'test-logs', 'grill-sessions', file), 'utf8'));
-        if (stored.status === 'pending' && stored.questions?.[0]?.id === 'waitask') {
-          askToken = crypto.createHmac('sha256', token).update(`grill:${stored.id}`).digest('base64url');
+        if (
+          stored.status === 'pending' &&
+          stored.questions?.[0]?.id === 'waitask' &&
+          Date.parse(stored.created_at ?? '') >= askStartedAt &&
+          (!newest || stored.created_at > newest.created_at)
+        ) {
+          newest = stored;
         }
       } catch {
         // not yet written
       }
     }
+    if (newest) askToken = crypto.createHmac('sha256', token).update(`grill:${newest.id}`).digest('base64url');
   }
   check('waiting grill_ask session is stored', !!askToken);
   await fetch(`http://127.0.0.1:${port}/grill/${askToken}/submit`, {

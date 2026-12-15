@@ -350,32 +350,99 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
+// Gemini-flavoured Material page: flat surfaces, pill composer fields, one blue accent.
+// No gradients, no shadows-as-decoration, no emoji, no entrance animation.
 const PAGE_CSS = `
+  :root {
+    --bg: #ffffff; --fg: #1f1f1f; --muted: #5f6368; --faint: #80868b;
+    --surface: #f0f4f9; --line: #dadce0;
+    --accent: #0b57d0; --accent-hover: #0842a0; --on-accent: #ffffff;
+    --chosen: #d3e3fd; --chosen-fg: #041e49;
+    --error-bg: #f9dedc; --error-fg: #410e0b;
+    --ring: rgba(11, 87, 208, 0.16); --focus-bg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131314; --fg: #e3e3e3; --muted: #9aa0a6; --faint: #80868b;
+      --surface: #282a2c; --line: #3c4043;
+      --accent: #a8c7fa; --accent-hover: #c2d7fb; --on-accent: #062e6f;
+      --chosen: #d3e3fd; --chosen-fg: #041e49;
+      --error-bg: #3d2321; --error-fg: #f2b8b5;
+      --ring: rgba(168, 199, 250, 0.22); --focus-bg: #1e1f20;
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #101418; color: #e8edf2; }
-  main { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 1.35rem; margin: 8px 0 4px; }
-  .context { color: #b7c2cf; white-space: pre-wrap; }
-  .error { background: #4a1620; border: 1px solid #8a2f43; border-radius: 10px; padding: 12px 14px; margin: 16px 0; }
-  fieldset { border: 1px solid #2b3644; border-radius: 12px; margin: 16px 0; padding: 14px 16px; background: #161d26; }
-  legend { font-weight: 600; padding: 0 6px; }
-  .help { color: #93a3b5; font-size: 0.9rem; margin-top: 4px; }
-  input[type="text"], textarea { width: 100%; margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid #3a4759; background: #0d1218; color: #e8edf2; font: inherit; }
-  label.opt { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
-  label.opt:hover { background: #1e2937; }
-  label.opt input { margin-top: 3px; }
-  button { width: 100%; margin-top: 20px; padding: 13px; border: 0; border-radius: 10px; background: #2f7d4f; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  button:hover { background: #35975f; }
-  .done { text-align: center; padding-top: 48px; }
-  .done .ok { font-size: 2.4rem; }
-  .muted { color: #93a3b5; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font-family: "Google Sans", Roboto, "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 64px; }
+  .head { display: flex; align-items: center; gap: 12px; }
+  .sparkle { flex: none; color: #4285f4; }
+  h1 { font-size: 26px; line-height: 1.25; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
+  .context { color: var(--muted); white-space: pre-wrap; margin: 12px 0 0 36px; }
+  .error { background: var(--error-bg); color: var(--error-fg); border-radius: 16px; padding: 14px 18px; margin: 24px 0 0; }
+  fieldset { border: 0; margin: 30px 0 0; padding: 0; }
+  legend { font-size: 16px; font-weight: 500; padding: 0; }
+  .req { color: #d93025; }
+  .help { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  input[type="text"], textarea {
+    width: 100%; margin-top: 12px; padding: 13px 20px; color: var(--fg);
+    background: var(--surface); border: 1px solid transparent; border-radius: 24px;
+    font: inherit; transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  textarea { border-radius: 20px; resize: vertical; min-height: 96px; }
+  input[type="text"]::placeholder, textarea::placeholder { color: var(--faint); }
+  input[type="text"]:focus, textarea:focus {
+    outline: none; background: var(--focus-bg); border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--ring);
+  }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  label.opt {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; padding: 9px 18px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); color: var(--fg); font-size: 14.5px; line-height: 1.3;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  label.opt:hover { background: var(--surface); }
+  label.opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  label.opt:has(input:checked) { background: var(--chosen); border-color: transparent; color: var(--chosen-fg); font-weight: 500; }
+  label.opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .opts.scale label.opt { min-width: 48px; width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 15px; }
+  .opts.scale label.opt:has(input:checked) { background: var(--accent); color: var(--on-accent); }
+  .actions { display: flex; justify-content: flex-end; margin-top: 36px; }
+  button {
+    min-height: 48px; padding: 0 30px; border: 0; border-radius: 999px; cursor: pointer;
+    background: var(--accent); color: var(--on-accent);
+    font: inherit; font-size: 15px; font-weight: 500;
+    transition: background-color 120ms ease;
+  }
+  button:hover { background: var(--accent-hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .foot { color: var(--faint); font-size: 13px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .done { text-align: center; padding-top: 56px; }
+  .done h1 { font-size: 24px; margin-top: 20px; }
+  .done p { color: var(--muted); max-width: 440px; margin: 12px auto 0; line-height: 1.65; }
+  @media (max-width: 560px) {
+    main { padding: 28px 18px 48px; }
+    h1 { font-size: 23px; }
+    .context { margin-left: 0; }
+    .actions { justify-content: stretch; }
+    button { width: 100%; }
+    .opts.scale label.opt { width: 44px; min-width: 44px; height: 44px; }
+  }
 `.trim();
+
+const SPARKLE_SVG =
+  '<svg class="sparkle" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c.7 5 2.4 8.3 10 10-7.6 1.7-9.3 5-10 10-.7-5-2.4-8.3-10-10C9.6 10.3 11.3 7 12 2z"/></svg>';
+const CHECK_SVG =
+  '<svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#d3e3fd"/><path d="M20 33.5 28.5 42 44 24" fill="none" stroke="#0b57d0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function pageShell(title, bodyHtml) {
   return [
     '<!doctype html>',
     '<html lang="id"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath fill=%27%234285f4%27 d=%27M12 2c.7 5 2.4 8.3 10 10-7.6 1.7-9.3 5-10 10-.7-5-2.4-8.3-10-10C9.6 10.3 11.3 7 12 2z%27/%3E%3C/svg%3E">',
     `<title>${escapeHtml(title)}</title><style>${PAGE_CSS}</style></head><body><main>`,
     bodyHtml,
     '</main></body></html>',
@@ -401,12 +468,13 @@ function questionField(question, values) {
     field = `<input type="text" name="${escapeHtml(question.id)}" maxlength="${MAX_TEXT_ANSWER}" value="${escapeHtml(valueOf(question.id))}"${required}>`;
   } else if (question.type === 'choice' || question.type === 'multi') {
     const inputType = question.type === 'choice' ? 'radio' : 'checkbox';
-    field = question.options
+    const options = question.options
       .map(
         (option) =>
           `<label class="opt"><input type="${inputType}" name="${escapeHtml(question.id)}" value="${escapeHtml(option)}"${checked(values, question.id, option)}${required && question.type === 'choice' ? ' required' : ''}><span>${escapeHtml(option)}</span></label>`,
       )
       .join('\n');
+    field = `<div class="opts">${options}</div>`;
   } else if (question.type === 'scale') {
     const marks = [];
     for (let mark = question.min; mark <= question.max; mark += 1) {
@@ -414,10 +482,10 @@ function questionField(question, values) {
         `<label class="opt"><input type="radio" name="${escapeHtml(question.id)}" value="${mark}"${checked(values, question.id, mark)}><span>${mark}</span></label>`,
       );
     }
-    field = marks.join('\n');
+    field = `<div class="opts scale">${marks.join('\n')}</div>`;
   }
   const help = question.help ? `<div class="help">${escapeHtml(question.help)}</div>` : '';
-  const mark = question.required ? ' *' : '';
+  const mark = question.required ? ' <span class="req">*</span>' : '';
   return `<fieldset><legend>${escapeHtml(question.prompt)}${mark}</legend>${help}${field}</fieldset>`;
 }
 
@@ -428,30 +496,30 @@ export function renderGrillFormPage(session, token, { error = null, values = {} 
   const contextHtml = session.context ? `<p class="context">${escapeHtml(session.context)}</p>` : '';
   const fields = session.questions.map((question) => questionField(question, values)).join('\n');
   const body = [
-    `<h1>${escapeHtml(session.title)}</h1>`,
+    `<div class="head">${SPARKLE_SVG}<h1>${escapeHtml(session.title)}</h1></div>`,
     contextHtml,
     errorHtml,
     `<form method="post" action="/grill/${escapeHtml(token)}/submit">`,
     fields,
-    '<button type="submit">Kirim jawaban</button>',
+    '<div class="actions"><button type="submit">Kirim jawaban</button></div>',
     '</form>',
-    `<p class="muted">Link ini berakhir ${escapeHtml(session.expires_at)}. Setelah mengirim, kembali ke chat AI dan bilang lanjut.</p>`,
+    `<p class="foot">Link ini berakhir ${escapeHtml(session.expires_at)}. Setelah mengirim, jawaban langsung diteruskan ke AI — kamu tidak perlu mengirim pesan lagi.</p>`,
   ].join('\n');
   return pageShell(session.title, body);
 }
 
 export function renderGrillDonePage(session) {
   const body = [
-    '<div class="done"><div class="ok">✅</div>',
+    `<div class="done">${CHECK_SVG}`,
     '<h1>Jawaban tersimpan</h1>',
-    `<p class="muted">Terkirim ${escapeHtml(session.answered_at ?? '')}. Kembali ke chat AI dan bilang <strong>lanjut</strong> — AI akan mengambil jawaban ini dari Baton.</p></div>`,
+    `<p>Terkirim ${escapeHtml(session.answered_at ?? '')}. Jawaban ini langsung diteruskan ke AI, jadi kamu bisa menutup halaman ini dan kembali ke chat.</p></div>`,
   ].join('\n');
   return pageShell(session.title, body);
 }
 
 export function renderGrillExpiredPage() {
   const body =
-    '<div class="done"><h1>Form sudah berakhir</h1><p class="muted">Minta AI membuat form grill baru untuk melanjutkan.</p></div>';
+    `<div class="done">${SPARKLE_SVG}<h1>Form sudah berakhir</h1><p>Minta AI membuat form grill baru untuk melanjutkan.</p></div>`;
   return pageShell('Form berakhir', body);
 }
 
