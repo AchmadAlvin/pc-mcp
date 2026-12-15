@@ -41,7 +41,7 @@ function buildInstructions() {
       `Write tools can create, edit, move, copy and delete ${config.allowOutsideRoot ? 'anywhere on the local filesystem' : 'inside the sandbox'}. Delete needs confirm=true. fs_edit keeps a backup (undo with fs_restore); after a write report the returned sha256.`,
     );
     parts.push(
-      'Grill: when requirements are unclear and your client shows no interactive questions, use grill_ask to put structured questions to the human (you compose them). It returns form_url at once: give the link to the user, and when they say they are done (e.g. "lanjut") call grill_result(session_id) to fetch the answers.',
+      'Grill: when requirements are unclear and your client shows no interactive questions, use grill_ask to put structured questions to the human (you compose them). It opens the form in a browser on the user PC and waits for their answers, returning them directly; on "pending" give the user form_url and call grill_result(session_id) when they say they are done.',
     );
   } else {
     parts.push('This server is read-only: it cannot write, delete or move files.');

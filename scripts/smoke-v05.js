@@ -40,6 +40,7 @@ function startServer(port, token, env) {
       MCP_ENABLE_SCREEN: '',
       MCP_ALLOW_OUTSIDE_ROOT: '',
       MCP_ALLOW_SECRETS: '',
+      MCP_GRILL_OPEN_LOCAL: '0',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -140,7 +141,7 @@ await run('restricted', 0, { MCP_MODE: 'restricted' }, async ({ health, api }) =
 });
 
 // --- standard ---
-await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async ({ port, health, api }) => {
+await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async ({ port, token, health, api }) => {
   await api.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke-v05', version: '0' } });
   const list = await tools(api);
   check('healthz reports mode', health.mode === 'standard', JSON.stringify(health));
@@ -274,6 +275,7 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
 
   const pendingCall = await api.call('grill_ask', {
     title: 'Grill test',
+    wait_seconds: 0,
     questions: [
       { id: 'goal', prompt: 'Apa tujuanmu?', type: 'text', required: true },
       { id: 'mode', prompt: 'Mode mana?', type: 'choice', options: ['cepat', 'aman'], required: true },
@@ -352,6 +354,43 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
   });
   const waited = await waiting;
   check('grill_result waits for the submission and returns it', waited.ok && /"status":"answered"/.test(waited.text) && waited.text.includes('"b"'), waited.text);
+
+  // Waiting first call: grill_ask blocks until the form is submitted, then returns the answers
+  // (in production the form is opened in the local browser first; in tests the session token is
+  // derived from the stored session file, exactly like the server derives it).
+  const askWaiting = api.call('grill_ask', {
+    wait_seconds: 10,
+    open_local: false,
+    questions: [{ id: 'waitask', prompt: 'Setuju?', type: 'choice', options: ['ya', 'tidak'], required: true }],
+  });
+  let askToken = '';
+  for (let attempt = 0; attempt < 25 && !askToken; attempt += 1) {
+    await sleep(200);
+    const files = await fs.readdir(path.join(root, 'test-logs', 'grill-sessions')).catch(() => []);
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const stored = JSON.parse(await fs.readFile(path.join(root, 'test-logs', 'grill-sessions', file), 'utf8'));
+        if (stored.status === 'pending' && stored.questions?.[0]?.id === 'waitask') {
+          askToken = crypto.createHmac('sha256', token).update(`grill:${stored.id}`).digest('base64url');
+        }
+      } catch {
+        // not yet written
+      }
+    }
+  }
+  check('waiting grill_ask session is stored', !!askToken);
+  await fetch(`http://127.0.0.1:${port}/grill/${askToken}/submit`, {
+    method: 'POST',
+    body: new URLSearchParams({ waitask: 'ya' }),
+    redirect: 'manual',
+  });
+  const askWaited = await askWaiting;
+  check(
+    'grill_ask waits for the submission and returns it',
+    askWaited.ok && /"status":"answered"/.test(askWaited.text) && askWaited.text.includes('"ya"'),
+    askWaited.text,
+  );
 
   const wrongToken = await fetch(`http://127.0.0.1:${port}/grill/${'x'.repeat(43)}`);
   check('a wrong grill token gets 404', wrongToken.status === 404, String(wrongToken.status));

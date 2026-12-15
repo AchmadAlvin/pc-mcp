@@ -60,6 +60,7 @@ export const config = {
   jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
   publicHost: (process.env.PUBLIC_HOST || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
   grillTtlMs: numberFromEnv('MCP_GRILL_TTL_MS', 24 * 3600_000),
+  grillOpenLocal: process.env.MCP_GRILL_OPEN_LOCAL !== '0',
   logDir: path.resolve(process.env.MCP_LOG_DIR || path.join(projectRoot, 'logs')),
   // Concurrency hints for the handoff board: a checkpoint younger than this is treated as
   // "someone may still be typing", and a handoff older than staleHandoffHours gets a warning.

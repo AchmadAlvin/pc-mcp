@@ -167,17 +167,19 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
 1. The AI composes sharp questions and calls `grill_ask(title, questions[])`. Each question is
    `text`, `textarea`, `choice` (one), `multi` (several) or `scale`, with optional `options`,
    `required` and `help`.
-2. The call returns at once with `status: "pending"`, a `session_id` and a `form_url` on this
-   server (built from `PUBLIC_HOST` when set). The AI shows the link to the human.
-3. The human opens the form, answers and submits. Answers are stored server-side in
-   `logs/grill-sessions/` (they survive a restart) and are never put into the audit log.
-4. The human comes back to the chat and says they are done (e.g. "lanjut"). The AI calls
-   `grill_result(session_id)`. If the human replied *before* submitting, `grill_result` waits up
-   to `wait_seconds` (default 60, max 110) for the submission and then continues automatically —
-   no second message is needed. If nobody answers, it returns `pending` again.
+2. `grill_ask` opens the form in the default browser on the PC (no chat round-trip; disable with
+   `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and then **waits** (`wait_seconds`, default
+   100, max 110) for the human to submit. The answers come back in the same tool call, so the AI
+   continues its turn automatically — the human never has to say anything in the chat.
+3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` (built
+   from `PUBLIC_HOST` when set) and the AI shows the link instead. Answers are stored server-side
+   in `logs/grill-sessions/` (they survive a restart) and are never put into the audit log.
+4. Fallback: the human opens the link (e.g. from a phone), answers later, returns to the chat and
+   says they are done ("lanjut"). The AI calls `grill_result(session_id)`; if the human replied
+   *before* submitting, `grill_result` waits up to `wait_seconds` (default 60) for the submission.
 
-The server cannot push a message into a web AI chat, so step 4 (one short trigger word) is
-unavoidable when the wait has already timed out. The form URL carries a per-session token derived
+The server cannot push a message into a web AI chat, so when the form had to be sent as a link
+(step 3/4) one short trigger word from the human is unavoidable. The form URL carries a per-session token derived
 from the owner token; only its hash is stored, it expires after `MCP_GRILL_TTL_MS` (default 24h),
 and the HTTP log masks it. Grill tools exist only in write-enabled modes.
 

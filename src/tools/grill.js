@@ -1,15 +1,18 @@
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { requestContext } from '../safety.js';
 import { json, tool } from '../result.js';
 
 // Grill: the model composes structured questions, this server hosts a small form page for them,
-// and the answers come back through grill_result. grill_ask returns the form link immediately
-// (the human cannot answer before seeing it); grill_result is the call that may wait briefly
-// for a submission made after the human says they are done.
+// and the answers come back through grill_ask / grill_result. Because the human cannot answer
+// before seeing the form URL, grill_ask opens the form in the PC's default browser itself and
+// only then waits for the submission, so the model continues automatically in the same turn.
+// If that wait times out it returns the form_url as a fallback and grill_result takes over.
 // Sessions live in <logDir>/grill-sessions/ so they survive a watchdog restart. The form URL
 // carries a per-session token derived from the owner token + session id; only its hash is stored.
 const MAX_QUESTIONS = 20;
@@ -18,6 +21,7 @@ const MAX_TEXT_ANSWER = 5000;
 const MAX_WAIT_SECONDS = 110; // stays below the HTTP request timeout (120s)
 const QUESTION_TYPES = ['text', 'textarea', 'choice', 'multi', 'scale'];
 
+const execFileAsync = promisify(execFile);
 const sessionDir = () => path.join(config.logDir, 'grill-sessions');
 const sessionFile = (id) => path.join(sessionDir(), `${id}.json`);
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
@@ -85,6 +89,17 @@ function formUrl(session) {
   const ctx = requestContext.getStore();
   if (ctx?.host) return `${ctx.protocol || 'http'}://${ctx.host}/grill/${token}`;
   return `/grill/${token}`;
+}
+
+// Open the form in the PC's default browser so the human can answer while grill_ask waits.
+// This runs in the owner's interactive session (Scheduled Task at logon), so the window is visible.
+async function openLocalBrowser(url) {
+  const quoted = `'${url.replaceAll("'", "''")}'`;
+  await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quoted}`],
+    { timeout: 15_000, windowsHide: true },
+  );
 }
 
 function normalizeQuestions(questions) {
@@ -193,11 +208,12 @@ async function waitForAnswers(sessionId, timeoutMs, signal) {
   });
 }
 
-function resultPayload(session) {
+function resultPayload(session, { openedLocalBrowser = false } = {}) {
   const payload = {
     status: session.status,
     session_id: session.id,
     expires_at: session.expires_at,
+    opened_local_browser: openedLocalBrowser,
   };
   if (session.status === 'answered') {
     payload.answered_at = session.answered_at;
@@ -213,10 +229,12 @@ function resultPayload(session) {
     payload.instruction = 'This grill session expired before the human answered. Create a new one with grill_ask if you still need answers.';
   } else {
     payload.form_url = formUrl(session);
-    payload.instruction =
-      'Give form_url to the user and ask them to open it, answer, and submit. ' +
-      'When they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
-      'If they reply before submitting, call grill_result with wait_seconds to wait for their submission.';
+    payload.instruction = openedLocalBrowser
+      ? 'The form was opened in a browser window on the user PC, but nobody submitted within wait_seconds. ' +
+        'Give form_url to the user as a fallback; when they say they are done (for example "lanjut"), call grill_result with this session_id.'
+      : 'Give form_url to the user and ask them to open it, answer, and submit. ' +
+        'When they say they are done (for example "lanjut"), call grill_result with this session_id. ' +
+        'If they reply before submitting, call grill_result with wait_seconds to wait for their submission.';
   }
   return payload;
 }
@@ -248,7 +266,7 @@ export function registerGrillTools(server) {
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human through a hosted form page, for clients that cannot show interactive questions natively. You compose the questions[]. Returns status "pending" plus form_url immediately (the human cannot answer before seeing the link, so this call never blocks): show the link to the user and ask them to answer and submit. When they say they are done (e.g. "lanjut"), call grill_result(session_id) to fetch the answers. The form link expires after MCP_GRILL_TTL_MS (default 24h).',
+        'Put structured clarifying questions to the human through a hosted form page, for clients that cannot show interactive questions natively. You compose the questions[]. By default this opens the form in a browser window on the user PC and then WAITS (wait_seconds, default 100) for the human to submit; their answers are returned directly so you continue in the same turn and the user never has to say anything. If nobody answers in time it returns status "pending" plus form_url: give the link to the user, and call grill_result(session_id) when they say they are done. Pass open_local=false to skip the browser window, or wait_seconds=0 to return the link immediately. The form link expires after MCP_GRILL_TTL_MS (default 24h).',
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
         context: z.string().max(2000).optional().describe('Optional paragraph shown above the questions.'),
@@ -258,12 +276,37 @@ export function registerGrillTools(server) {
           .min(1)
           .max(MAX_QUESTIONS)
           .describe('The questions to ask the human. Ask few, sharp questions; group choices as options.'),
+        wait_seconds: z
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_WAIT_SECONDS)
+          .optional()
+          .describe('How long to wait for the submission (default 100 when the local browser opens; 0 returns the link at once). Max 110 to stay inside the HTTP request timeout.'),
+        open_local: z
+          .boolean()
+          .default(true)
+          .describe('Open the form in the default browser on the user PC before waiting, so the human can answer while this call blocks. Set false to only return form_url.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    tool('grill_ask', async (input) => {
+    tool('grill_ask', async (input, extra) => {
       const session = await createSession(input);
-      return json(resultPayload(session));
+      let openedLocalBrowser = false;
+      if (input.open_local !== false && config.grillOpenLocal) {
+        try {
+          await openLocalBrowser(formUrl(session));
+          openedLocalBrowser = true;
+        } catch {
+          openedLocalBrowser = false;
+        }
+      }
+      // Waiting only makes sense once the human can actually see the form: either the local
+      // browser opened, or the model explicitly asked to wait (e.g. it already showed the link).
+      let waitSeconds = input.wait_seconds ?? 100;
+      if (!openedLocalBrowser && input.wait_seconds === undefined) waitSeconds = 0;
+      const current = await waitAndLoad(session, waitSeconds, extra?.signal);
+      return json(resultPayload(current, { openedLocalBrowser }));
     }),
   );
 
