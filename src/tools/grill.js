@@ -217,29 +217,86 @@ async function waitForAnswers(sessionId, timeoutMs, signal) {
   });
 }
 
+// Which host is asking? The user agent is the only reliable hint a stateless server gets
+// (Claude sends "Claude-User", ChatGPT "openai-mcp/1.0.0", Gemini "Google").
+function detectHost() {
+  const ua = String(requestContext.getStore()?.userAgent ?? '');
+  if (/openai|chatgpt/i.test(ua)) return 'chatgpt';
+  if (/claude/i.test(ua)) return 'claude';
+  if (/google|gemini/i.test(ua)) return 'gemini';
+  return 'unknown';
+}
+
 // Questions reshaped for host-native asking tools (Claude ask_user_input_v0 takes
 // 1-3 questions with 2-4 options each; ChatGPT renders components from the same data).
-// Text/textarea/scale questions are left out: the model asks those itself.
+// Text/textarea/scale questions are left out: the model asks those itself. Questions with
+// more than four options cannot use Claude's picker, so they are listed in native_skipped.
 function nativeBatches(questions) {
-  const selectable = questions.filter((q) => q.type === 'choice' || q.type === 'multi');
+  const selectable = [];
+  const skipped = [];
+  for (const question of questions) {
+    if (question.type !== 'choice' && question.type !== 'multi') continue;
+    const options = [...(question.options ?? [])];
+    if (options.length < 2) {
+      skipped.push({ id: question.id, reason: 'fewer than 2 options' });
+    } else if (options.length > 4) {
+      skipped.push({ id: question.id, reason: 'more than 4 options; ask this one in text or split it' });
+    } else {
+      selectable.push({
+        id: question.id,
+        question: question.prompt,
+        type: question.type === 'choice' ? 'single_select' : 'multi_select',
+        options,
+      });
+    }
+  }
   const batches = [];
   for (let i = 0; i < selectable.length; i += 3) {
-    batches.push(
-      selectable.slice(i, i + 3).map((q) => ({
-        id: q.id,
-        question: q.prompt,
-        type: q.type === 'choice' ? 'single_select' : 'multi_select',
-        options: [...(q.options ?? [])],
-      })),
+    batches.push(selectable.slice(i, i + 3));
+  }
+  return { batches, skipped };
+}
+
+function hostInstruction(host, session) {
+  if (host === 'claude') {
+    return (
+      'This request comes from Claude. Use ask_user_input_v0 now with the batches in native_questions ' +
+      '(1-3 questions and 2-4 options per call) instead of sending the user to form_url. ' +
+      'Tapped answers arrive as the next user message: forward them with grill_submit(session_id, answers) ' +
+      'using the original ids, then grill_result(session_id). Only fall back to form_url if ask_user_input_v0 ' +
+      'is not in your tool list.'
     );
   }
-  return batches;
+  if (host === 'chatgpt') {
+    return (
+      'This request comes from ChatGPT. Render the questions now with native interactive components ' +
+      '(choice = radio-group, multi = checkbox, text = input, textarea = textarea, scale = slider) ' +
+      'instead of sending the user to form_url. Collect the answers and forward them with ' +
+      'grill_submit(session_id, answers) using the original ids, then grill_result(session_id). ' +
+      'Only fall back to form_url if native rendering is unavailable.'
+    );
+  }
+  if (host === 'gemini') {
+    return (
+      'This request comes from Gemini. Use the web form: give the user form_url and ask them to answer it. ' +
+      'The form opens in a new tab and closes itself after submit, returning to this chat. ' +
+      'When the user says they are done (for example "lanjut"), call grill_result(session_id). ' +
+      `Current session: ${session.id}.`
+    );
+  }
+  return (
+    'Prefer a native interactive asking tool if your host has one; otherwise use form_url or ask in text. ' +
+    `Then forward answers with grill_submit(session_id, answers) and fetch them with grill_result(session_id).`
+  );
 }
 
 function resultPayload(session, { openedLocalBrowser = false, surface = 'auto' } = {}) {
+  const host = detectHost();
   const payload = {
     status: session.status,
     session_id: session.id,
+    client: host,
+    surface,
     expires_at: session.expires_at,
     opened_local_browser: openedLocalBrowser,
     title: session.title,
@@ -258,18 +315,21 @@ function resultPayload(session, { openedLocalBrowser = false, surface = 'auto' }
     payload.status = 'expired';
     payload.instruction = 'This grill session expired before the human answered. Create a new one with grill_ask if you still need answers.';
   } else {
+    const native = nativeBatches(session.questions);
     payload.form_url = formUrl(session);
-    payload.native_questions = nativeBatches(session.questions);
+    payload.native_questions = native.batches;
+    payload.native_skipped = native.skipped;
     payload.native_instruction =
       'If your host offers a native interactive asking tool, render the questions with it instead of any form page: ' +
-      'Claude (claude.ai/app): call ask_user_input_v0 once per batch in native_questions (max 3 questions, max 4 options per call; ' +
-      'split larger option sets across successive calls and mention the remaining options in text). ' +
+      'Claude (claude.ai/app): call ask_user_input_v0 once per batch in native_questions (max 3 questions, max 4 options per call). ' +
       'ChatGPT: render choice as radio-group, multi as checkbox, text as input, textarea as textarea, scale as slider. ' +
       'Preserve the question ids. Tapped answers arrive as the next user message, not a tool result: forward them with ' +
       'grill_submit(session_id, answers) using the original ids, then grill_result(session_id). ' +
-      'Text/textarea/scale questions are not in native_questions: ask those yourself in text (or slider where supported).';
+      'Text/textarea/scale questions and every id in native_skipped are not in native_questions: ask those in text ' +
+      '(or with a slider where the host supports it).';
+    payload.next_action = hostInstruction(host, session);
     payload.instruction = surface === 'inline'
-      ? 'The form may also be rendered inline in this chat. Prefer your host native interactive asking tool when you have one (see native_instruction); otherwise ask the user to answer and submit the inline form (it also nudges this chat after submitting where the host supports it). ' +
+      ? 'The form may also be rendered inline in this chat. Prefer your host native interactive asking tool when you have one (see next_action); otherwise ask the user to answer and submit the inline form (it also nudges this chat after submitting where the host supports it). ' +
         'Then call grill_result with this session_id to fetch the answers (or grill_result without session_id for the latest session).'
       : openedLocalBrowser
         ? 'The form was opened in a browser window on the user PC, but nobody submitted within wait_seconds. ' +
@@ -515,7 +575,7 @@ export function registerGrillTools(server) {
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there: the form appears in the chat and this call returns at once (status pending); after the user submits in the form, fetch the answers with grill_result. Pass wait_seconds > 0 only to block this call for the submission instead. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session. RENDERING: prefer your host native interactive asking UI over any form page when you have one - Claude (claude.ai/app): ask_user_input_v0 (1-3 questions per call, 2-4 options each, types single_select/multi_select/rank_priorities; the result carries ready-made native_questions batches, split larger option sets across successive calls); ChatGPT: render choice as radio-group, multi as checkbox, text as input, textarea as textarea, scale as slider. Preserve question ids; tapped answers arrive as the next user message, so forward them with grill_submit(session_id, answers) using the original ids, then grill_result. If your host has no native asking tool (Gemini, Claude Code), fall back to the inline form / form_url / plain text questions.',
+        'Put structured clarifying questions to the human. You compose the questions[]. The result tells you next_action for the calling host (Claude, ChatGPT or Gemini are detected automatically) and carries native_questions batches plus a fallback form_url. PREFER THE HOST\'S OWN INTERACTIVE UI: Claude (claude.ai/app) -> call ask_user_input_v0 with each batch in native_questions (1-3 questions, 2-4 short options per call; ids preserved); ChatGPT -> render choice as radio-group, multi as checkbox, text as input, textarea as textarea, scale as slider. Tapped answers arrive as the next user message, so forward them with grill_submit(session_id, answers) using the original ids, then grill_result(session_id). Gemini -> the web form: give form_url (it opens in a new tab and returns to this chat after submit) and call grill_result when the user says they are done. On Claude/ChatGPT the default surface is inline: the call returns at once (status pending) and the MCP Apps form (ui://baton/grill-form) is the fallback if the host cannot render native questions; pass wait_seconds > 0 only to block for the submission. Text/textarea/scale questions are not in native_questions: ask those in text or with the host slider. Keep choice/multi questions to 2-4 options when you plan to use a native picker; larger sets go to native_skipped and are asked in text. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
       _meta: { ui: { resourceUri: GRILL_UI_URI } },
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
@@ -539,15 +599,19 @@ export function registerGrillTools(server) {
           .describe('Open the form in the default browser on the user PC before waiting, so the human can answer while this call blocks. Set false to only return form_url. Ignored when surface is \'inline\'.'),
         surface: z
           .enum(['auto', 'inline', 'link'])
-          .default('auto')
-          .describe("Where the form is shown. 'inline' = MCP Apps UI inside the chat (Claude/ChatGPT; no browser pop-up, waits for the in-chat submission). 'auto'/'link' = local browser pop-up + wait, with form_url as fallback (Gemini)."),
+          .optional()
+          .describe("Where the form is shown. Omit it: Claude and ChatGPT default to 'inline' (MCP Apps UI inside the chat, no pop-up), Gemini defaults to 'auto' (web form + wait). 'link' forces the web form."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     tool('grill_ask', async (input, extra) => {
+      const host = detectHost();
+      // Claude and ChatGPT have their own interactive pickers and can render MCP Apps inline;
+      // opening a browser window on the user PC there would be wrong. Gemini takes the web form.
+      const surface = input.surface ?? (host === 'claude' || host === 'chatgpt' ? 'inline' : 'auto');
       const session = await createSession(input);
       let openedLocalBrowser = false;
-      if (input.surface !== 'inline' && input.open_local !== false && config.grillOpenLocal) {
+      if (surface !== 'inline' && input.open_local !== false && config.grillOpenLocal) {
         try {
           await openLocalBrowser(formUrl(session));
           openedLocalBrowser = true;
@@ -557,10 +621,10 @@ export function registerGrillTools(server) {
       }
       // Waiting only makes sense once the human can actually see the form: inline UI in chat,
       // the local browser opened, or the model explicitly asked to wait.
-      let waitSeconds = input.wait_seconds ?? (input.surface === 'inline' ? 0 : 110);
-      if (!openedLocalBrowser && input.surface !== 'inline' && input.wait_seconds === undefined) waitSeconds = 0;
+      let waitSeconds = input.wait_seconds ?? (surface === 'inline' ? 0 : 110);
+      if (!openedLocalBrowser && surface !== 'inline' && input.wait_seconds === undefined) waitSeconds = 0;
       const current = await waitAndLoad(session, waitSeconds, extra?.signal);
-      const payload = resultPayload(current, { openedLocalBrowser, surface: input.surface });
+      const payload = resultPayload(current, { openedLocalBrowser, surface });
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
         structuredContent: payload,
@@ -866,6 +930,39 @@ export function renderGrillFormPage(session, token, { error = null, values = {} 
     '    var customText = step.querySelector(".custom-text");',
     '    if (customRadio && customText) { customText.hidden = !customRadio.checked; if (customRadio.checked) customText.focus(); }',
     '  });',
+    '  // Submit without a page navigation so this tab keeps a single history entry. The done',
+    '  // page can then close itself (and the Gemini chat tab is the one that becomes active),',
+    '  // instead of landing on a fresh Gemini homepage.',
+    '  form.addEventListener("submit", function (ev) {',
+    '    if (!window.fetch || !window.URLSearchParams || !window.FormData) return;',
+    '    ev.preventDefault();',
+    '    for (var k = 0; k < steps.length; k++) {',
+    '      if (!stepValid(steps[k])) { idx = k; show(); return; }',
+    '    }',
+    '    var box = document.getElementById("ajax-error");',
+    '    if (box) { box.hidden = true; box.textContent = ""; }',
+    '    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Mengirim..."; }',
+    '    var payload = new URLSearchParams(new FormData(form)).toString();',
+    '    fetch(form.action, {',
+    '      method: "POST",',
+    '      headers: { "content-type": "application/x-www-form-urlencoded", "accept": "application/json", "x-grill-ajax": "1" },',
+    '      body: payload,',
+    '      credentials: "same-origin"',
+    '    }).then(function (res) {',
+    '      return res.json().then(function (data) { return { ok: res.ok, data: data }; });',
+    '    }).then(function (r) {',
+    '      if (r.ok && r.data && r.data.ok) {',
+    '        window.location.replace(r.data.redirect || form.action.replace(/\\/submit$/, ""));',
+    '        return;',
+    '      }',
+    '      var msg = (r.data && r.data.errors && r.data.errors.join(" ")) || "Jawaban belum bisa dikirim. Coba lagi.";',
+    '      if (box) { box.textContent = msg; box.hidden = false; box.scrollIntoView({ block: "nearest" }); }',
+    '      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Kirim jawaban"; }',
+    '    }).catch(function () {',
+    '      form.dataset.ajax = "off";',
+    '      form.submit();',
+    '    });',
+    '  });',
     '  show();',
     '})();</script>',
   ].join('\n');
@@ -873,6 +970,7 @@ export function renderGrillFormPage(session, token, { error = null, values = {} 
     `<div class="head">${SPARKLE_SVG}<h1>${escapeHtml(session.title)}</h1></div>`,
     contextHtml,
     errorHtml,
+    '<div class="error" id="ajax-error" hidden></div>',
     '<div class="progress" id="pbarwrap"><div class="bar" id="pbar"></div></div>',
     `<p class="stepcount" id="pcount">Pertanyaan 1 dari ${session.questions.length}</p>`,
     `<form method="post" id="grill-form" action="/grill/${escapeHtml(token)}/submit">`,
@@ -893,23 +991,36 @@ export function renderGrillLaunchPage(session, token) {
   // conversation instead of a fresh Gemini homepage.
   const launchScript = [
     '<script>(function () {',
-    '  var child = window.open("/grill/" + ' + JSON.stringify(token) + ', "_blank");',
+    '  var token = ' + JSON.stringify(token) + ';',
     '  var fallback = document.getElementById("launch-fallback");',
-    '  if (!child) { if (fallback) fallback.hidden = false; return; }',
-    '  var iv = setInterval(function () {',
-    '    if (child.closed) {',
-    '      clearInterval(iv);',
-    '      try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}',
-    '      var done = document.getElementById("launch-done"); if (done) done.hidden = false;',
-    '      window.close();',
-    '    }',
-    '  }, 250);',
+    '  var done = document.getElementById("launch-done");',
+    '  var button = document.getElementById("launch-open");',
+    '  var child = null;',
+    '  function watch() {',
+    '    var iv = setInterval(function () {',
+    '      if (!child || child.closed) {',
+    '        clearInterval(iv);',
+    '        try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}',
+    '        if (done) done.hidden = false;',
+    '        window.close();',
+    '      }',
+    '    }, 250);',
+    '  }',
+    '  function openForm() {',
+    '    try { child = window.open("/grill/" + token, "_blank"); } catch (e) { child = null; }',
+    '    if (!child) { if (fallback) fallback.hidden = false; return false; }',
+    '    if (fallback) fallback.hidden = true;',
+    '    watch();',
+    '    return true;',
+    '  }',
+    '  if (button) button.addEventListener("click", openForm);',
+    '  openForm();',
     '})();</script>',
   ].join('\n');
   const body = [
     `<div class="done">${SPARKLE_SVG}`,
     '<h1>Membuka form…</h1>',
-    `<p id="launch-fallback" hidden>Popup terblokir. <a href="/grill/${escapeHtml(token)}">Buka form di sini</a>.</p>`,
+    `<p id="launch-fallback" hidden>Popup diblokir browser. <button type="button" class="ghost" id="launch-open">Buka form</button> atau <a href="/grill/${escapeHtml(token)}">buka di tab ini</a>.</p>`,
     '<p id="launch-done" hidden>Selesai. Kamu kembali ke chat tadi.</p></div>',
     launchScript,
   ].join('\n');

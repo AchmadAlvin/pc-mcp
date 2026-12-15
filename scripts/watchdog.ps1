@@ -23,6 +23,8 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $watchLog = Join-Path $logDir 'watchdog.log'
 $tunnelErrLog = Join-Path $logDir 'watchdog-tunnel.err.log'
 $tunnelOutLog = Join-Path $logDir 'watchdog-tunnel.out.log'
+$quickErrLog = Join-Path $logDir 'quick-tunnel.err.log'
+$quickOutLog = Join-Path $logDir 'quick-tunnel.out.log'
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -62,7 +64,11 @@ if (-not $hasLock) {
 $port = Get-EnvValue 'PORT' '8787'
 $publicHost = Get-EnvValue 'PUBLIC_HOST' ''
 $tunnelName = Get-EnvValue 'TUNNEL_NAME' 'pc-mcp'
+$tunnelMode = (Get-EnvValue 'MCP_TUNNEL_MODE' '').ToLowerInvariant()
 $configPath = Join-Path $root '.cloudflared\config.yml'
+if (-not $tunnelMode) {
+  if (Test-Path $configPath) { $tunnelMode = 'named' } else { $tunnelMode = 'quick' }
+}
 
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 $cloudflared = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
@@ -76,8 +82,15 @@ if (-not $cloudflared) {
 }
 
 if (-not $node) { Write-Log 'ERROR: node.exe not found in PATH; watchdog cannot manage the server'; exit 1 }
-if (-not $cloudflared) { Write-Log 'ERROR: cloudflared not found; watchdog cannot manage the tunnel'; exit 1 }
-if (-not (Test-Path $configPath)) { Write-Log "ERROR: missing tunnel config $configPath"; exit 1 }
+
+$hasNamedTunnel = ($tunnelMode -eq 'named' -and (Test-Path $configPath) -and [bool]$cloudflared)
+$hasQuickTunnel = ($tunnelMode -eq 'quick' -and [bool]$cloudflared)
+$tunnelEnabled = ($hasNamedTunnel -or $hasQuickTunnel)
+if (-not $cloudflared) {
+  Write-Log 'cloudflared not found; watchdog will manage the server only'
+} elseif ($tunnelMode -eq 'named' -and -not (Test-Path $configPath)) {
+  Write-Log "named tunnel config missing ($configPath); watchdog will manage the server only"
+}
 
 function Test-LocalHealth {
   try {
@@ -88,7 +101,21 @@ function Test-LocalHealth {
 
 function Get-TunnelProcesses {
   return @(Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like "*$tunnelName*" -or $_.CommandLine -like '*\.cloudflared\*' })
+    Where-Object {
+      $_.CommandLine -like "*$tunnelName*" -or
+      $_.CommandLine -like "*$root*" -or
+      $_.CommandLine -like "*--url http://127.0.0.1:$port*"
+    })
+}
+
+function Get-QuickTunnelUrl {
+  foreach ($path in @($quickErrLog, $tunnelErrLog)) {
+    if (-not (Test-Path $path)) { continue }
+    $match = Select-String -Path $path -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue |
+      Select-Object -Last 1
+    if ($match) { return ([regex]::Match($match.Line, 'https://[a-z0-9-]+\.trycloudflare\.com').Value) }
+  }
+  return $null
 }
 
 function Start-Server {
@@ -117,8 +144,36 @@ function Restart-Server {
 }
 
 function Start-Tunnel {
+  if (-not $tunnelEnabled) { return $false }
   Remove-Item $tunnelErrLog -Force -ErrorAction SilentlyContinue
   Remove-Item $tunnelOutLog -Force -ErrorAction SilentlyContinue
+
+  if ($hasQuickTunnel) {
+    Remove-Item $quickErrLog -Force -ErrorAction SilentlyContinue
+    Remove-Item $quickOutLog -Force -ErrorAction SilentlyContinue
+    Write-Log 'starting cloudflared quick tunnel'
+    Start-Process -FilePath $cloudflared `
+      -ArgumentList @('tunnel', '--url', "http://127.0.0.1:$port", '--no-autoupdate') `
+      -WorkingDirectory $root `
+      -RedirectStandardOutput $quickOutLog `
+      -RedirectStandardError $quickErrLog `
+      -WindowStyle Hidden | Out-Null
+    for ($i = 0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 1
+      if (@(Get-TunnelProcesses).Count -eq 0) {
+        Write-Log 'quick tunnel exited during startup (check logs\watchdog-tunnel.err.log)'
+        return $false
+      }
+      $url = Get-QuickTunnelUrl
+      if ($url) {
+        Write-Log ("quick tunnel ready: {0}" -f $url)
+        return $true
+      }
+    }
+    Write-Log 'quick tunnel process is running but no URL appeared within 30s'
+    return $false
+  }
+
   Write-Log ("starting cloudflared tunnel '{0}'" -f $tunnelName)
   Start-Process -FilePath $cloudflared `
     -ArgumentList @('--config', "`"$configPath`"", 'tunnel', '--no-autoupdate', 'run', $tunnelName) `
@@ -150,10 +205,17 @@ function Restart-Tunnel {
   return (Start-Tunnel)
 }
 
+function Get-PublicBase {
+  if ($publicHost) { return "https://$publicHost" }
+  if ($hasQuickTunnel) { return (Get-QuickTunnelUrl) }
+  return $null
+}
+
 function Test-PublicHealth {
-  if (-not $publicHost) { return $true }
+  $base = Get-PublicBase
+  if (-not $base) { return $true }
   try {
-    $r = Invoke-WebRequest -Uri "https://$publicHost/healthz" -UseBasicParsing -TimeoutSec 15
+    $r = Invoke-WebRequest -Uri "$base/healthz" -UseBasicParsing -TimeoutSec 15
     return ($r.StatusCode -eq 200)
   } catch { return $false }
 }
@@ -182,25 +244,27 @@ while ($true) {
     }
   }
 
-  # 2. Tunnel process
-  if (@(Get-TunnelProcesses).Count -eq 0) {
-    if (((Get-Date) - $lastTunnelStart).TotalSeconds -ge 20) {
-      Start-Tunnel | Out-Null
-      $lastTunnelStart = Get-Date
-      $publicFails = 0
-    }
-  } elseif (((Get-Date) - $lastPublicCheck).TotalSeconds -ge $PublicCheckSeconds) {
-    # 3. Public reachability (only when tunnel is running)
-    $lastPublicCheck = Get-Date
-    if (Test-PublicHealth) {
-      $publicFails = 0
-    } else {
-      $publicFails++
-      Write-Log ("public health check failed ({0}/2)" -f $publicFails)
-      if ($publicFails -ge 2 -and ((Get-Date) - $lastTunnelStart).TotalSeconds -ge 90) {
-        Restart-Tunnel | Out-Null
+  # 2. Tunnel process (skip entirely in local-only mode)
+  if ($tunnelEnabled) {
+    if (@(Get-TunnelProcesses).Count -eq 0) {
+      if (((Get-Date) - $lastTunnelStart).TotalSeconds -ge 20) {
+        Start-Tunnel | Out-Null
         $lastTunnelStart = Get-Date
         $publicFails = 0
+      }
+    } elseif (((Get-Date) - $lastPublicCheck).TotalSeconds -ge $PublicCheckSeconds) {
+      # 3. Public reachability (only when tunnel is running)
+      $lastPublicCheck = Get-Date
+      if (Test-PublicHealth) {
+        $publicFails = 0
+      } else {
+        $publicFails++
+        Write-Log ("public health check failed ({0}/2)" -f $publicFails)
+        if ($publicFails -ge 2 -and ((Get-Date) - $lastTunnelStart).TotalSeconds -ge 90) {
+          Restart-Tunnel | Out-Null
+          $lastTunnelStart = Get-Date
+          $publicFails = 0
+        }
       }
     }
   }

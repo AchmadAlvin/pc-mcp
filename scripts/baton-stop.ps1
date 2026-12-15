@@ -1,18 +1,18 @@
-# baton_stop - stop Baton.
-# Default: soft pause (server stays up but answers 503; `baton` resumes it).
-# -Hard: also stops the server/tunnel processes and disables the watchdog until `baton`/`baton_autostart` enables it again.
+# baton_stop - pause Baton quickly.
+#   baton_stop          pause (server answers 503; `baton` resumes it)
+#   baton_stop -Hard    stop the processes now but keep the autostart setting
+# For a full stop that also disables autostart, use: baton_end
 param([switch]$Hard)
 
 $ErrorActionPreference = 'Continue'
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
+$root = $script:BatonRoot
 Set-Location $root
 
 if ($Hard) {
-  $wd = Get-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue
-  if ($wd) { Disable-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue | Out-Null }
-  & (Join-Path $root 'scripts\stop.ps1') -Hard
-  Write-Host 'Hard stop selesai. Nyalakan lagi: baton'
-} else {
-  & (Join-Path $root 'scripts\stop.ps1')
-  Write-Host 'Server di-pause. Lanjutkan: baton'
+  & (Join-Path $PSScriptRoot 'baton-end.ps1') -KeepAutostart
+  exit $LASTEXITCODE
 }
+
+& (Join-Path $root 'scripts\stop.ps1')
+Write-Host 'Server di-pause. Lanjutkan: baton   |   Matikan total: baton_end' -ForegroundColor DarkGray

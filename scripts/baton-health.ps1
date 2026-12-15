@@ -1,20 +1,11 @@
-# baton_health - one-glance health check: local, public, tasks, processes, tool count.
+# baton_health - one-glance health check: local, public, autostart, processes, tool count.
 # The token from .env is used only inside this script and is never printed.
 $ErrorActionPreference = 'Continue'
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
+$root = $script:BatonRoot
 Set-Location $root
 
-function Get-EnvValue([string]$Name, [string]$Fallback) {
-  $line = Get-Content (Join-Path $root '.env') -ErrorAction SilentlyContinue |
-    Where-Object { $_ -match "^$Name=" } | Select-Object -First 1
-  if (-not $line) { return $Fallback }
-  return (($line -replace "^$Name=", '')).Trim().Trim('"').Trim("'")
-}
-
-$port = Get-EnvValue 'PORT' '8787'
-$publicHost = Get-EnvValue 'PUBLIC_HOST' ''
 $failed = $false
-
 function Tag([bool]$Ok, [string]$Label) {
   if ($Ok) { Write-Host "[OK]   $Label" -ForegroundColor Green }
   else { Write-Host "[FAIL] $Label" -ForegroundColor Red }
@@ -22,45 +13,60 @@ function Tag([bool]$Ok, [string]$Label) {
 
 Write-Host '== Baton health ==' -ForegroundColor Cyan
 
-try {
-  $raw = & curl.exe -s -m 8 "http://127.0.0.1:$port/healthz" 2>$null
-  $h = if ($LASTEXITCODE -eq 0 -and $raw) { $raw | ConvertFrom-Json } else { $null }
-} catch { $h = $null }
-if ($h -and $h.ok) {
-  $localLine = "Lokal 127.0.0.1:$port - {0} v{1}, mode {2}, uptime {3}s, paused={4}" -f $h.service, $h.version, $h.mode, $h.uptimeSeconds, $h.paused
-  Tag $true $localLine
+$local = Test-BatonLocalHealth 8
+if ($local -and $local.ok) {
+  Tag $true ("Lokal 127.0.0.1:{0} - {1} v{2}, mode {3}, uptime {4}s, paused={5}" -f `
+      (Get-BatonPort), $local.service, $local.version, $local.mode, $local.uptimeSeconds, $local.paused)
 } else {
-  Tag $false "Lokal 127.0.0.1:$port tidak menjawab - jalankan: baton"
+  Tag $false ("Lokal 127.0.0.1:{0} tidak menjawab - jalankan: baton" -f (Get-BatonPort))
   $failed = $true
 }
 
+$publicHost = Get-BatonEnvValue 'PUBLIC_HOST' ''
+$public = $null
 if ($publicHost) {
-  try {
-    $raw = & curl.exe -s -m 20 "https://$publicHost/healthz" 2>$null
-    $p = if ($LASTEXITCODE -eq 0 -and $raw) { $raw | ConvertFrom-Json } else { $null }
-  } catch { $p = $null }
-  if ($p -and $p.ok) { Tag $true "Publik https://$publicHost - sehat" }
+  $public = Test-BatonPublicHealth 30
+  if ($public -and $public.ok) { Tag $true "Publik https://$publicHost - sehat" }
   else { Tag $false "Publik https://$publicHost tidak menjawab (tunnel?)"; $failed = $true }
 } else {
-  Write-Host '[SKIP] Publik - PUBLIC_HOST kosong di .env (mode lokal saja)'
+  $quickUrl = Get-BatonQuickTunnelUrl
+  if ($quickUrl) {
+    try {
+      $quickHealth = Invoke-RestMethod "$quickUrl/healthz" -TimeoutSec 15 -ErrorAction Stop
+      if ($quickHealth.ok) { Tag $true "Publik $quickUrl - sehat (quick tunnel)" }
+      else { Tag $false "Publik $quickUrl tidak sehat"; $failed = $true }
+    } catch {
+      Tag $false "Publik $quickUrl tidak menjawab"; $failed = $true
+    }
+  } else {
+    Write-Host '[SKIP] Publik - PUBLIC_HOST kosong dan belum ada URL quick tunnel (mode lokal)'
+  }
 }
 
-foreach ($name in @('PC MCP Watchdog', 'PC MCP Server', 'PC MCP Tunnel')) {
-  $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+$autostart = Test-BatonAutostartEnabled
+if ($autostart) {
+  Write-Host '[INFO] Autostart: aktif (menyala sendiri tiap login Windows)' -ForegroundColor Green
+} else {
+  Write-Host '[INFO] Autostart: mati (default; aktifkan dengan baton_autostart)' -ForegroundColor DarkGray
+}
+foreach ($name in $script:BatonTaskNames) {
+  $task = Get-BatonTask $name
   if ($task) { Write-Host ("[INFO] Task {0}: {1}" -f $name, $task.State) }
-  else { Write-Host "[INFO] Task ${name}: belum terdaftar (jalankan baton_autostart)" -ForegroundColor Yellow }
+  else { Write-Host "[INFO] Task ${name}: belum terdaftar" -ForegroundColor DarkGray }
 }
 
-$nodeCount = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -like '*src/server.js*' }).Count
-$cfCount = @(Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue).Count
-Write-Host "[INFO] Proses server node: $nodeCount | cloudflared: $cfCount"
+$serverCount = @(Get-BatonServerProcess).Count
+$tunnelCount = @(Get-BatonTunnelProcess).Count
+$watchdogCount = @(Get-BatonWatchdogProcess).Count
+Write-Host "[INFO] Proses: server $serverCount | tunnel $tunnelCount | watchdog $watchdogCount"
+if ($serverCount -gt 1) { Write-Host '[WARN] Ada lebih dari satu server node; jalankan baton_refresh.' -ForegroundColor Yellow }
+if ($tunnelCount -gt 1) { Write-Host '[WARN] Ada lebih dari satu cloudflared; jalankan baton_end lalu baton.' -ForegroundColor Yellow }
 
-$token = Get-EnvValue 'MCP_TOKEN' ''
-if ($token -and $h -and $h.ok) {
+$token = Get-BatonEnvValue 'MCP_TOKEN' ''
+if ($token -and $local -and $local.ok) {
   try {
     $body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-    $resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/t/$token/mcp" `
+    $resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$(Get-BatonPort)/t/$token/mcp" `
       -ContentType 'application/json' -Headers @{ Accept = 'application/json, text/event-stream' } -Body $body -TimeoutSec 10
     $count = @($resp.result.tools).Count
     if ($count -gt 0) { Tag $true "Tools terdaftar: $count" } else { throw 'kosong' }
@@ -70,6 +76,10 @@ if ($token -and $h -and $h.ok) {
   }
 }
 
-if ($failed) { Write-Host '== Ada yang FAIL di atas. Perintah: baton (nyalakan) / baton_refresh (restart) ==' -ForegroundColor Yellow; exit 1 }
+if ($failed) {
+  Write-Host ''
+  Write-Host 'Ada yang FAIL. Coba: baton (nyalakan) / baton_refresh (restart) / baton_logs' -ForegroundColor Yellow
+  exit 1
+}
 Write-Host '== Semua sehat ==' -ForegroundColor Green
 exit 0

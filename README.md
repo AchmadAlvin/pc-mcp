@@ -70,51 +70,55 @@ winget install BurntSushi.ripgrep.MSVC
 ```powershell
 git clone https://github.com/AchmadAlvin/pc-mcp.git
 cd pc-mcp
-npm install
 
-# Create .env, generate a token, choose the sandbox folder.
-powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 `
-  -Root "C:\Users\YourName\Documents\Projects" `
-  -EnableWrite -EnableShell -EnableBrowser
-
-# Start the server + a temporary Cloudflare quick tunnel.
-.\PC MCP.bat
+# One-time setup: checks Node 20+/Git/cloudflared, writes .env with a fresh
+# token, installs npm dependencies, and puts the baton_* commands on PATH.
+powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1
 ```
 
-The launcher prints a URL like:
+Close that terminal, open a new one (so the new commands are on PATH), then:
 
+```powershell
+baton             # start Baton in the background - no terminal window stays open
+baton_connect     # print the connector URL to paste into Gemini / Claude / ChatGPT
+baton_health      # confirm local + public health and the tool count
 ```
-https://random-words.trycloudflare.com
-Connector: https://random-words.trycloudflare.com/t/<MCP_TOKEN>/mcp
-```
 
-Use that connector URL in your AI client. A **quick tunnel URL changes every time it restarts**,
-so it is fine for a test but annoying for daily use. For a permanent hostname, see
-[Named tunnel](#named-tunnel-stable-url).
+`baton` starts the server, the tunnel and the watchdog as hidden processes and returns. You can
+close the terminal; nothing keeps running in a console window. `baton_health` shows whether the
+public URL is reachable.
 
-The launcher window must stay open. Closing it or pressing `Ctrl+C` stops both the server and
-the tunnel.
+What happens at reboot is explicit:
+
+- **Default: Baton stays off.** If the laptop shuts down, nothing starts until you run `baton`.
+- `baton_autostart` opts in to starting at every Windows logon (hidden).
+- `baton_end` stops everything **and** turns autostart off, so the next boot stays quiet.
+
+A **quick tunnel URL changes every time it restarts**, so it is fine for a test but annoying for
+daily use. For a permanent hostname, see [Named tunnel](#named-tunnel-stable-url).
 
 ---
 
 ## Terminal commands (Windows)
 
-One-time setup (adds this repo's `terminal\` folder to your user PATH, and checks the
-prerequisites: Node 20+, Git, cloudflared):
+One-time setup (adds this repo's `terminal\` folder to your user PATH and checks the
+prerequisites):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-terminal-commands.ps1
+powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1
 ```
 
 Reopen the terminal, then:
 
 | Command | What it does |
 | --- | --- |
-| `baton` | Start Baton (server + tunnel, no new window) and clear the pause switch |
+| `baton` | Start Baton hidden (server + tunnel + watchdog), clear the pause switch, print the connector hint |
+| `baton_end` | Stop everything and disable autostart (`-KeepAutostart` keeps the logon start) |
+| `baton_setup` | One-command install: prerequisites, `.env` + token, npm, PATH |
 | `baton_connect` | Print the MCP connector URL(s) to paste into your AI (`-Copy` copies the public one) |
-| `baton_health` | Health check: local, public, scheduled tasks, processes, tool count |
+| `baton_health` | Health check: local, public, autostart, processes, tool count |
 | `baton_refresh` | Restart the server process |
-| `baton_autostart` | Start automatically at every Windows logon (hidden tasks + watchdog) |
+| `baton_autostart` | Opt in to starting at every Windows logon (hidden tasks + watchdog); `-Off` disables |
 | `baton_stop` | Pause the server (answers 503); `baton_stop -Hard` stops it fully |
 | `baton_resume` | Clear the pause switch without restarting |
 | `baton_status` / `baton_logs` | Detailed status (tunnel/DNS, log tails) / log tails |
@@ -123,8 +127,8 @@ Reopen the terminal, then:
 | `baton_update` / `baton_rollback` | Safe update check/apply and rollback wrappers |
 | `baton_help` | Short step-by-step tutorial: prerequisites, configuration, daily use |
 
-`baton_help` is the five-minute version of this README: requirements first, then token,
-`MCP_MODE`, `MCP_ROOT` and `PUBLIC_HOST` in `.env`, then connecting your AI client.
+`baton_help` is the five-minute version of this README: requirements first, then first start,
+connector setup, daily commands and optional autostart.
 
 ---
 
@@ -198,25 +202,30 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
 1. The AI composes sharp questions and calls `grill_ask(title, questions[])`. Each question is
    `text`, `textarea`, `choice` (one), `multi` (several) or `scale`, with optional `options`,
    `required` and `help`.
-2. Where the form appears depends on the client (`surface`):
-   - `inline` — hosts that render MCP Apps UI (Claude, ChatGPT): the result carries the
-     `ui://baton/grill-form` resource, the form renders **inside the chat**, and the human submits
-     there. The inline form calls `grill_submit` through the host, which wakes this call.
-     Preferred on those hosts is their own native asking UI when the model has one (Claude:
+2. Where the form appears depends on the client. `grill_ask` detects the host from the request
+   user agent (`client`: `claude`, `chatgpt`, `gemini` or `unknown`) and returns a `next_action`
+   tuned for it:
+   - **Claude / ChatGPT** default to `surface: "inline"`: hosts that render MCP Apps UI show the
+     `ui://baton/grill-form` resource **inside the chat** and the human submits there; the inline
+     form calls `grill_submit` through the host. No browser window opens on the PC. Preferred on
+     those hosts is their own native asking UI when the model has one (Claude:
      `ask_user_input_v0` tapped buttons, 1–3 questions and 2–4 options per call; ChatGPT: native
      radio/checkbox/input/textarea/slider components): `grill_ask` returns ready-made
-     `native_questions` batches and instructions for exactly that, and the tapped answers are
-     forwarded back through `grill_submit` under the original question ids. The MCP Apps form
-     and the link wizard remain as fallbacks.
-   - `auto`/`link` — hosts without inline UI (Gemini): `grill_ask` opens the same form in the
-     default browser on the PC (disable with `open_local=false` or `MCP_GRILL_OPEN_LOCAL=0`) and
-     waits the same way; the `form_url` in the result is the fallback link. The hosted page is a
-   one-question-per-screen wizard (Enter or the Lanjut button advances; every choice/multi
-   question also gets a custom "Lainnya" option with its own text field).
-   Either way the call **waits** (`wait_seconds`, default 110, max 110) and returns the answers
-   directly, so the AI continues its turn automatically — the human never has to say anything in
-   the chat. Answers are stored server-side in `logs/grill-sessions/` (they survive a restart)
-   and are never put into the audit log.
+     `native_questions` batches plus a `next_action` instruction for exactly that, and the tapped
+     answers are forwarded back through `grill_submit` under the original question ids. Choice /
+     multi questions with fewer than 2 or more than 4 options are listed in `native_skipped` and
+     asked in text instead. The MCP Apps form and the link wizard remain as fallbacks.
+   - **Gemini** (and other hosts without native asking) stays `auto`: `grill_ask` opens the same
+     form in the default browser on the PC (disable with `open_local=false` or
+     `MCP_GRILL_OPEN_LOCAL=0`) and waits; the `form_url` in the result is the fallback link. The
+     hosted page is a one-question-per-screen wizard (Enter or the Lanjut button advances; every
+     choice/multi question also gets a custom "Lainnya" option with its own text field).
+     Submitting posts in the background (no page navigation), so the form tab keeps one history
+     entry and closes itself back to the exact chat tab instead of landing on a new Gemini page.
+   Either way the call **waits** (`wait_seconds`, default 110, max 110; `inline` returns at once
+   with `pending` unless you pass `wait_seconds`) and returns the answers directly, so the AI
+   continues its turn automatically. Answers are stored server-side in `logs/grill-sessions/`
+   (they survive a restart) and are never put into the audit log.
 3. If nobody answers in time, the call returns `status: "pending"` plus the `form_url` and the AI
    shows the link instead. The link opens a launcher page that opens the form in its own tab;
    after submitting, the form tab closes itself and the launcher refocuses the exact chat tab
@@ -259,20 +268,22 @@ Tasks:
 1. Check that Node.js is version 20 or newer, and that npm, cloudflared, git, rg and
    pdftotext are available. Tell me exactly what is missing. Only install missing tools
    after asking me.
-2. Run: npm install
-3. Run: powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Root "<folder>" plus
-   -EnableWrite, -EnableShell and/or -EnableBrowser only for the features I said yes to.
-   If .env already exists, ask before overwriting it.
-4. If I gave a hostname, run:
+2. Run the one-time setup:
+   powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1 -Root "<folder>" -Mode <mode>
+   Use -Mode restricted, standard or unrestricted only as I answered above. If .env already
+   exists, ask before using -Force to overwrite it.
+3. If I gave a hostname, run:
+   cloudflared tunnel login
    powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname "<hostname>"
    and check that .cloudflared\config.yml exists.
-5. Start the server. Run .\PC MCP.bat if I can keep a window open, otherwise run
-   .\start.ps1 and start cloudflared separately. Verify http://127.0.0.1:8787/healthz.
-6. Run the smoke tests and show me the real output:
+4. Start Baton hidden: .\PC MCP.bat (or scripts\baton-start.ps1). It returns immediately and
+   leaves no console window; verify http://127.0.0.1:8787/healthz.
+5. Run the smoke tests and show me the real output:
    npm run test:client
    npm run test:rw
    npm run test:browser   (only if browser automation is enabled)
-7. Print the final connector URL: https://<hostname>/t/<MCP_TOKEN>/mcp
+6. Print the final connector URL: https://<hostname>/t/<MCP_TOKEN>/mcp
+   and tell me the daily commands: baton, baton_health, baton_connect, baton_end.
 
 Rules:
 - Never invent command output. If a command fails, show the error and stop.
@@ -320,7 +331,7 @@ updates `.env` (`MCP_TUNNEL_MODE=named`, `PUBLIC_HOST`, `TUNNEL_NAME`).
 Then start normally:
 
 ```powershell
-.\PC MCP.bat
+baton
 ```
 
 If you prefer doing it by hand:
@@ -343,22 +354,25 @@ Make sure the DNS record is **proxied** (orange cloud) in Cloudflare.
 
 ### Auto-restart (watchdog)
 
-`cloudflared` can exit on its own (network drops, sleep/resume). The watchdog keeps both
-processes alive and restarts the tunnel when the public health check fails:
+`cloudflared` can exit on its own (network drops, sleep/resume). A watchdog keeps both processes
+alive. You do not have to start it: `baton` starts it hidden alongside the server and the tunnel,
+and `baton_end` stops it.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1
-```
-
-It registers the `PC MCP Watchdog` Scheduled Task (runs at logon, one instance) which:
+What it does:
 
 - starts the server if `127.0.0.1:<port>/healthz` stops answering,
-- starts `cloudflared` whenever no named-tunnel process is running,
-- checks `https://<PUBLIC_HOST>/healthz` every 60s and restarts the tunnel after 2 failures.
+- starts `cloudflared` whenever no tunnel process is running - named tunnel when
+  `.cloudflared\config.yml` exists, otherwise a quick tunnel,
+- checks the public `/healthz` every 60s and restarts the tunnel after 2 failures,
+- runs the server only (never exits) when `cloudflared` is missing or no tunnel is configured.
 
-Logs: `logs\watchdog.log`, tunnel output in `logs\watchdog-tunnel.*.log`.
-Disable with `Disable-ScheduledTask -TaskName 'PC MCP Watchdog'`, remove with
-`scripts\uninstall-watchdog.ps1`.
+Logs: `logs\watchdog.log`, tunnel output in `logs\watchdog-tunnel.*.log` and
+`logs\quick-tunnel.*.log`.
+
+To have it registered as a logon task, use `baton_autostart` (which installs the
+`PC MCP Watchdog` task with the server). Without autostart it is a hidden process only:
+`scripts\install-watchdog.ps1` registers the task manually, `scripts\uninstall-watchdog.ps1`
+removes it.
 
 ### Updating safely
 
@@ -415,7 +429,7 @@ step-by-step move, including which `.env` keys become a mode preset.
 
 ## Configuration
 
-Copy `.env.example` to `.env`, or let `scripts/setup.ps1` generate it.
+Copy `.env.example` to `.env`, or let `baton_setup` (`scripts/baton-setup.ps1`) generate it.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -599,7 +613,8 @@ npm run test:client
 ## Project layout
 
 ```
-PC MCP.bat                 one-click launcher
+PC MCP.bat                 one-click start (hidden, no window left open)
+Setup Baton.bat            one-click first-time setup
 src/
   config.js                env, sandbox root, limits, feature flags
   server.js                Express, auth, rate limit, logging, health, pause
@@ -616,7 +631,14 @@ src/
   tools/project.js         handoff board: project_open, project_checkpoint
   tools/grill.js           grill_ask / grill_result + hosted form page
 scripts/
-  setup.ps1                create .env and generate a token
+  baton-setup.ps1          one-command install: prerequisites, .env + token, npm, PATH
+  baton-common.ps1         shared helpers for the baton_* commands
+  baton-start.ps1          hidden start of server + tunnel + watchdog
+  baton-end.ps1            full stop and disable autostart
+  baton-autostart.ps1      opt in/out of starting at Windows logon
+  baton-health.ps1         local/public/autostart/process/tool-count check
+  baton-connect.ps1        print the connector URL(s)
+  setup.ps1                write .env + token (lower-level, still supported)
   setup-tunnel.ps1         create/route a Cloudflare named tunnel
   run-all.ps1              supervisor: server + tunnel, kill-on-close
   status.ps1               server, process, tunnel, DNS, audit

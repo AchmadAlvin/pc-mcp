@@ -189,6 +189,7 @@ async function handleMcp(req, res) {
         agentId: 'owner',
         role: 'owner',
         host: req.get('host') ?? null,
+        userAgent: req.get('user-agent') ?? null,
         protocol: (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim(),
       },
       () => transport.handleRequest(req, res, req.body),
@@ -278,6 +279,18 @@ app.post('/grill/:token/submit', async (req, res) => {
   if (grillRateLimited(req, 'grill-submit')) return res.status(429).type('text/plain').send('Too Many Requests');
   try {
     const result = await submitGrillAnswers(token, req.body ?? {});
+    // The form page posts in the background (x-grill-ajax) so its tab keeps one history
+    // entry and can close itself after submitting, returning the user to the chat tab.
+    if (req.get('x-grill-ajax') === '1') {
+      if (result.code === 404) {
+        auditSafe({ event: 'grill_not_found', ip });
+        return res.status(404).json({ ok: false, errors: ['Sesi grill tidak ditemukan.'] });
+      }
+      if (result.code === 410) return res.status(410).json({ ok: false, errors: ['Form ini sudah berakhir.'] });
+      if (result.code === 400) return res.status(400).json({ ok: false, errors: result.errors });
+      if (!result.alreadyAnswered) auditSafe({ event: 'grill_answered', session_id: result.session.id, ip });
+      return res.json({ ok: true, status: 'answered', redirect: `/grill/${token}` });
+    }
     if (result.code === 404) {
       auditSafe({ event: 'grill_not_found', ip });
       return res.status(404).type('text/plain').send('Not Found');

@@ -16,3 +16,5 @@ function Show-Tail([string]$Title, [string]$File) {
 Show-Tail 'watchdog.log' (Join-Path $logDir 'watchdog.log')
 Show-Tail 'server.err.log' (Join-Path $logDir 'server.err.log')
 Show-Tail 'named-tunnel.err.log' (Join-Path $logDir 'named-tunnel.err.log')
+Show-Tail 'quick-tunnel.err.log' (Join-Path $logDir 'quick-tunnel.err.log')
+Show-Tail 'watchdog-tunnel.err.log' (Join-Path $logDir 'watchdog-tunnel.err.log')

@@ -5,22 +5,16 @@
 param([switch]$Copy)
 
 $ErrorActionPreference = 'Continue'
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
+$root = $script:BatonRoot
 
-function Get-EnvValue([string]$Name, [string]$Fallback) {
-  $line = Get-Content (Join-Path $root '.env') -ErrorAction SilentlyContinue |
-    Where-Object { $_ -match "^$Name=" } | Select-Object -First 1
-  if (-not $line) { return $Fallback }
-  return (($line -replace "^$Name=", '')).Trim().Trim('"').Trim("'")
-}
-
-$token = Get-EnvValue 'MCP_TOKEN' ''
-$port = Get-EnvValue 'PORT' '8787'
-$publicHost = Get-EnvValue 'PUBLIC_HOST' ''
-$name = Get-EnvValue 'MCP_NAME' 'Baton'
+$token = Get-BatonEnvValue 'MCP_TOKEN' ''
+$port = Get-BatonPort
+$publicHost = Get-BatonEnvValue 'PUBLIC_HOST' ''
+$name = Get-BatonEnvValue 'MCP_NAME' 'Baton'
 
 if (-not $token) {
-  Write-Host '.env tidak ditemukan / MCP_TOKEN kosong. Jalankan baton_help (bagian Konfigurasi).' -ForegroundColor Yellow
+  Write-Host '.env tidak ditemukan / MCP_TOKEN kosong. Jalankan: baton_setup' -ForegroundColor Yellow
   exit 1
 }
 
@@ -30,18 +24,35 @@ Write-Host "Nama connector di AI: $name"
 $publicUrl = $null
 if ($publicHost) {
   $publicUrl = "https://$publicHost/t/$token/mcp"
+} else {
+  $quickUrl = Get-BatonQuickTunnelUrl
+  if ($quickUrl) { $publicUrl = "$quickUrl/t/$token/mcp" }
+}
+
+if ($publicUrl) {
   Write-Host ''
   Write-Host 'Tempel ini sebagai custom connector / MCP server URL di Gemini, Claude, atau ChatGPT:'
   Write-Host $publicUrl -ForegroundColor Green
 } else {
   Write-Host ''
-  Write-Host 'PUBLIC_HOST kosong di .env — ini URL lokal saja (hanya bisa dari PC ini):' -ForegroundColor Yellow
+  Write-Host 'Belum ada URL publik (PUBLIC_HOST kosong dan tunnel belum jalan).' -ForegroundColor Yellow
+  Write-Host 'Untuk URL tetap: powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname <domainmu>' -ForegroundColor DarkGray
 }
-Write-Host "Lokal: http://127.0.0.1:$port/t/$token/mcp"
+Write-Host ''
+Write-Host "Lokal (hanya dari PC ini): http://127.0.0.1:$port/t/$token/mcp"
+
+$health = Test-BatonLocalHealth 3
+if ($health -and $health.ok) {
+  Write-Host ''
+  Write-Host ("Baton jalan (v{0}, mode {1})." -f $health.version, $health.mode) -ForegroundColor Green
+} else {
+  Write-Host ''
+  Write-Host 'Baton belum jalan. Nyalakan dulu: baton' -ForegroundColor Yellow
+}
 
 if ($Copy -and $publicUrl) {
   Set-Clipboard -Value $publicUrl
   Write-Host 'URL publik disalin ke clipboard.'
 }
 Write-Host ''
-Write-Host 'Token bersifat rahasia: jangan dibagikan ke siapa pun.'
+Write-Host 'Token bersifat rahasia: jangan dibagikan ke siapa pun.' -ForegroundColor DarkGray

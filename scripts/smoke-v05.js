@@ -68,11 +68,15 @@ async function waitHealthy(port) {
 
 function client(port, token) {
   let id = 0;
-  async function rpc(method, params = {}) {
+  async function rpc(method, params = {}, extraHeaders = {}) {
     id += 1;
     const res = await fetch(`http://127.0.0.1:${port}/t/${token}/mcp`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...extraHeaders,
+      },
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
     });
     const text = await res.text();
@@ -85,8 +89,8 @@ function client(port, token) {
     }
     return { status: res.status, body };
   }
-  async function call(name, args = {}) {
-    const { body } = await rpc('tools/call', { name, arguments: args });
+  async function call(name, args = {}, extraHeaders = {}) {
+    const { body } = await rpc('tools/call', { name, arguments: args }, extraHeaders);
     const result = body?.result;
     const text = (result?.content ?? []).find((block) => block.type === 'text')?.text ?? body?.error?.message ?? '';
     return { ok: !!result && !result.isError, text, content: result?.content ?? [] };
@@ -407,6 +411,88 @@ await run('standard', 1, { MCP_MODE: 'standard', MCP_BACKUP_KEEP: '2' }, async (
     'payload instructs native rendering via ask_user_input_v0',
     String(native?.native_instruction ?? '').includes('ask_user_input_v0') && String(native?.instruction ?? '').includes('native'),
     String(native?.instruction ?? '').slice(0, 200),
+  );
+
+  // >4 options cannot use a native picker: listed in native_skipped so the model asks in text.
+  const skipCall = await api.rpc('tools/call', {
+    name: 'grill_ask',
+    arguments: {
+      surface: 'inline',
+      wait_seconds: 0,
+      questions: [
+        { id: 'many', prompt: 'Pilih satu dari lima', type: 'choice', options: ['1', '2', '3', '4', '5'] },
+        { id: 'few', prompt: 'Pilih satu dari dua', type: 'choice', options: ['a', 'b'] },
+      ],
+    },
+  });
+  const skippedPayload = skipCall.body?.result?.structuredContent;
+  check(
+    'questions with more than four options are listed in native_skipped',
+    JSON.stringify((skippedPayload?.native_skipped ?? []).map((q) => q.id)) === JSON.stringify(['many']) &&
+      JSON.stringify((skippedPayload?.native_questions ?? []).flat().map((q) => q.id)) === JSON.stringify(['few']),
+    JSON.stringify({ q: skippedPayload?.native_questions, s: skippedPayload?.native_skipped }).slice(0, 300),
+  );
+
+  // The host is detected from the user agent; Claude/ChatGPT get native instructions and the
+  // inline surface by default, Gemini keeps the web form.
+  const hostAsk = { wait_seconds: 0, questions: [{ id: 'hq', prompt: 'Pilih', type: 'choice', options: ['a', 'b'] }] };
+  const claudePayload = (await api.rpc('tools/call', { name: 'grill_ask', arguments: hostAsk }, { 'user-agent': 'Claude-User' }))
+    .body?.result?.structuredContent;
+  check(
+    'Claude is detected and told to use ask_user_input_v0 with the inline surface',
+    claudePayload?.client === 'claude' && claudePayload?.surface === 'inline' &&
+      String(claudePayload?.next_action ?? '').includes('ask_user_input_v0'),
+    JSON.stringify({ c: claudePayload?.client, s: claudePayload?.surface, n: claudePayload?.next_action }).slice(0, 300),
+  );
+  const gptPayload = (await api.rpc('tools/call', { name: 'grill_ask', arguments: hostAsk }, { 'user-agent': 'openai-mcp/1.0.0' }))
+    .body?.result?.structuredContent;
+  check(
+    'ChatGPT is detected and told to render native components',
+    gptPayload?.client === 'chatgpt' && gptPayload?.surface === 'inline' &&
+      String(gptPayload?.next_action ?? '').includes('radio-group'),
+    JSON.stringify({ c: gptPayload?.client, n: gptPayload?.next_action }).slice(0, 300),
+  );
+  const geminiPayload = (await api.rpc('tools/call', { name: 'grill_ask', arguments: hostAsk }, { 'user-agent': 'Google' }))
+    .body?.result?.structuredContent;
+  check(
+    'Gemini is detected and told to use the web form',
+    geminiPayload?.client === 'gemini' && geminiPayload?.surface === 'auto' &&
+      String(geminiPayload?.next_action ?? '').includes('form_url'),
+    JSON.stringify({ c: geminiPayload?.client, s: geminiPayload?.surface }).slice(0, 200),
+  );
+
+  // The form posts in the background (x-grill-ajax) so its tab can close back to the chat.
+  const ajaxAsk = await api.call('grill_ask', {
+    wait_seconds: 0,
+    questions: [{ id: 'ajaxq', prompt: 'Ajax?', type: 'choice', options: ['ya', 'tidak'], required: true }],
+  });
+  const ajaxSession = JSON.parse(ajaxAsk.text);
+  const ajaxToken = String(ajaxSession.form_url ?? '').split('/grill-launch/')[1] ?? '';
+  const ajaxSubmit = await fetch(`http://127.0.0.1:${port}/grill/${ajaxToken}/submit`, {
+    method: 'POST',
+    headers: { 'x-grill-ajax': '1', accept: 'application/json' },
+    body: new URLSearchParams({ ajaxq: 'ya' }),
+  });
+  const ajaxBody = await ajaxSubmit.json().catch(() => ({}));
+  check(
+    'ajax submit answers with JSON and a done-page redirect',
+    ajaxSubmit.status === 200 && ajaxBody.ok === true && String(ajaxBody.redirect ?? '').includes(`/grill/${ajaxToken}`),
+    JSON.stringify(ajaxBody).slice(0, 200),
+  );
+  const ajaxBadAsk = await api.call('grill_ask', {
+    wait_seconds: 0,
+    questions: [{ id: 'reqq', prompt: 'Wajib?', type: 'choice', options: ['ya', 'tidak'], required: true }],
+  });
+  const ajaxBadToken = String(JSON.parse(ajaxBadAsk.text).form_url ?? '').split('/grill-launch/')[1] ?? '';
+  const ajaxBad = await fetch(`http://127.0.0.1:${port}/grill/${ajaxBadToken}/submit`, {
+    method: 'POST',
+    headers: { 'x-grill-ajax': '1', accept: 'application/json' },
+    body: new URLSearchParams({}),
+  });
+  check(
+    'ajax submit reports a rejected answer as JSON errors',
+    ajaxBad.status === 400 && Array.isArray((await ajaxBad.json().catch(() => ({}))).errors),
+    String(ajaxBad.status),
   );
 
   // Waiting path: grill_result blocks until the form is submitted, then returns the answers.

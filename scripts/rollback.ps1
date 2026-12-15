@@ -69,6 +69,9 @@ foreach ($name in @('PC MCP Watchdog', 'PC MCP Server', 'PC MCP Tunnel')) {
   }
 }
 Start-Sleep -Seconds 2
+Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*watchdog.ps1*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
   Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -85,10 +88,12 @@ if ($LASTEXITCODE -ne 0) {
   if ($LASTEXITCODE -ne 0) { Write-Log 'npm ci failed; dependencies may be inconsistent' }
 }
 
-$serverTask = Get-ScheduledTask -TaskName 'PC MCP Server' -ErrorAction SilentlyContinue
-if ($serverTask) {
-  Enable-ScheduledTask -TaskName 'PC MCP Server' -ErrorAction SilentlyContinue | Out-Null
-  Start-ScheduledTask -TaskName 'PC MCP Server'
+# baton-start re-enables the tasks Stop-Stack disabled when autostart is on, and uses
+# hidden processes when it is off.
+& (Join-Path $root 'scripts\baton-start.ps1') -Quiet
+if ($LASTEXITCODE -ne 0) {
+  Write-Log 'baton-start.ps1 failed after rollback; check logs\server.err.log'
+  exit 1
 }
 
 $health = $null
@@ -107,12 +112,6 @@ if (-not $health -or -not $health.ok) {
 }
 Write-Log ("server up: mode={0}" -f $health.mode)
 
-$tunnelTask = Get-ScheduledTask -TaskName 'PC MCP Tunnel' -ErrorAction SilentlyContinue
-if ($tunnelTask) {
-  Enable-ScheduledTask -TaskName 'PC MCP Tunnel' -ErrorAction SilentlyContinue | Out-Null
-  Start-ScheduledTask -TaskName 'PC MCP Tunnel'
-}
-
 if ($publicHost) {
   $publicOk = $false
   for ($i = 0; $i -lt 45; $i++) {
@@ -127,13 +126,7 @@ if ($publicHost) {
   if ($publicOk) { Write-Log "public health ok: https://$publicHost/healthz" }
   else { Write-Log "https://$publicHost/healthz did not answer in time; check the tunnel log" }
 }
-
-$watchdogTask = Get-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue
-if ($watchdogTask) {
-  Enable-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue | Out-Null
-  Start-ScheduledTask -TaskName 'PC MCP Watchdog'
-  Write-Log 'watchdog restarted'
-}
+Write-Log 'watchdog restarted'
 
 Write-Log 'rollback finished; run "git switch main" to return to the latest code'
 exit 0

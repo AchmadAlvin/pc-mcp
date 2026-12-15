@@ -37,6 +37,15 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'cloudflared.
     "{0,-6} {1,-14} {2}" -f $_.ProcessId, $_.Name, $cmd
   }
 
+Section "Autostart"
+$marker = Join-Path $root '.baton-autostart'
+if (Test-Path $marker) {
+  $enabledTasks = @(Get-ScheduledTask -TaskName 'PC MCP*' -ErrorAction SilentlyContinue | Where-Object { [string]$_.State -ne 'Disabled' })
+  if ($enabledTasks.Count) { Write-Host "aktif ($($enabledTasks.Count) task)" } else { Write-Host "marker ada tetapi task mati (jalankan baton_autostart)" -ForegroundColor Yellow }
+} else {
+  Write-Host "mati (default; aktifkan: baton_autostart)" -ForegroundColor DarkGray
+}
+
 Section "Tunnel"
 Write-Host "mode: $tunnelMode"
 if ($tunnelMode -eq "quick") {

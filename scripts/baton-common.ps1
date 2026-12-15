@@ -1,0 +1,257 @@
+# Shared helpers for the baton_* terminal commands.
+# ASCII only: Windows PowerShell 5.1 treats some UTF-8 punctuation as smart quotes.
+# Dot-source it from a script in the scripts\ folder:
+#   . (Join-Path $PSScriptRoot 'baton-common.ps1')
+
+$script:BatonRoot = Split-Path -Parent $PSScriptRoot
+$script:BatonAutostartMarker = Join-Path $script:BatonRoot '.baton-autostart'
+$script:BatonTaskNames = @('PC MCP Server', 'PC MCP Tunnel', 'PC MCP Watchdog')
+
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+} catch { }
+
+function Get-BatonEnvValue {
+  param([string]$Name, [string]$Fallback = '')
+  $line = Get-Content (Join-Path $script:BatonRoot '.env') -ErrorAction SilentlyContinue |
+    Where-Object { $_ -match "^$Name=" } |
+    Select-Object -First 1
+  if (-not $line) { return $Fallback }
+  return (($line -replace "^$Name=", '')).Trim().Trim('"').Trim("'")
+}
+
+function Get-BatonPort {
+  return [int](Get-BatonEnvValue 'PORT' '8787')
+}
+
+function Test-BatonLocalHealth {
+  param([int]$TimeoutSec = 3)
+  $port = Get-BatonPort
+  try {
+    return (Invoke-RestMethod "http://127.0.0.1:$port/healthz" -TimeoutSec $TimeoutSec -ErrorAction Stop)
+  } catch {
+    return $null
+  }
+}
+
+function Test-BatonPublicHealth {
+  param([int]$TimeoutSec = 30)
+  $publicHost = Get-BatonEnvValue 'PUBLIC_HOST' ''
+  if (-not $publicHost) { return $null }
+  # The Cloudflare edge can take 10-15 s on the first request after idle, so one short
+  # attempt is not evidence of a broken tunnel. Try twice before reporting a failure.
+  foreach ($attempt in 1, 2) {
+    try {
+      return (Invoke-RestMethod "https://$publicHost/healthz" -TimeoutSec $TimeoutSec -ErrorAction Stop)
+    } catch {
+      # Cloudflare sometimes answers 5xx while a new edge connection settles.
+      if ($attempt -eq 2) { return $null }
+      Start-Sleep -Seconds 2
+    }
+  }
+  return $null
+}
+
+function Get-BatonServerProcess {
+  return @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' })
+}
+
+function Get-BatonWatchdogProcess {
+  return @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*watchdog.ps1*' })
+}
+
+function Get-BatonTunnelProcess {
+  $port = Get-BatonPort
+  $tunnelName = Get-BatonEnvValue 'TUNNEL_NAME' 'pc-mcp'
+  return @(Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
+    Where-Object {
+      $_.CommandLine -like "*$script:BatonRoot*" -or
+      $_.CommandLine -like "*$tunnelName*" -or
+      $_.CommandLine -like "*--url http://127.0.0.1:$port*"
+    })
+}
+
+function Get-BatonTunnelMode {
+  $mode = (Get-BatonEnvValue 'MCP_TUNNEL_MODE' '').ToLowerInvariant()
+  if ($mode) { return $mode }
+  if (Test-Path (Join-Path $script:BatonRoot '.cloudflared\config.yml')) { return 'named' }
+  return 'quick'
+}
+
+function Resolve-BatonCloudflared {
+  $found = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
+  if ($found) { return $found }
+  foreach ($candidate in @(
+      'C:\Program Files (x86)\cloudflared\cloudflared.exe',
+      'C:\Program Files\cloudflared\cloudflared.exe'
+    )) {
+    if (Test-Path $candidate) { return $candidate }
+  }
+  return $null
+}
+
+function Get-BatonQuickTunnelUrl {
+  $log = Join-Path $script:BatonRoot 'logs\quick-tunnel.err.log'
+  if (-not (Test-Path $log)) { return $null }
+  $match = Select-String -Path $log -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue |
+    Select-Object -Last 1
+  if (-not $match) { return $null }
+  return ([regex]::Match($match.Line, 'https://[a-z0-9-]+\.trycloudflare\.com').Value)
+}
+
+function Get-BatonTask {
+  param([string]$Name)
+  return (Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue)
+}
+
+function Test-BatonAutostartEnabled {
+  if (-not (Test-Path $script:BatonAutostartMarker)) { return $false }
+  # The marker is the user's intent. A task may be temporarily disabled by an update or a
+  # hard stop; it still counts, so `baton` re-enables it instead of silently losing autostart.
+  $existing = 0
+  foreach ($name in $script:BatonTaskNames) {
+    if (Get-BatonTask $name) { $existing++ }
+  }
+  if ($existing -eq 0) { Set-BatonAutostartMarker $false; return $false }
+  return $true
+}
+
+function Set-BatonAutostartMarker {
+  param([bool]$Enabled)
+  if ($Enabled) {
+    Set-Content -Path $script:BatonAutostartMarker -Value (Get-Date).ToString('s') -Encoding ASCII
+  } else {
+    Remove-Item $script:BatonAutostartMarker -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Disable-BatonAutostart {
+  foreach ($name in $script:BatonTaskNames) {
+    $task = Get-BatonTask $name
+    if ($task) { Disable-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue | Out-Null }
+  }
+  Set-BatonAutostartMarker $false
+}
+
+function Start-BatonAutostartTasks {
+  # The hidden processes started by `baton` are equivalent to the task instances. Starting a
+  # task while its process already runs would spawn a second cloudflared, so skip those.
+  $already = @{
+    'PC MCP Server' = { @(Get-BatonServerProcess).Count -gt 0 }
+    'PC MCP Tunnel' = { @(Get-BatonTunnelProcess).Count -gt 0 }
+    'PC MCP Watchdog' = { @(Get-BatonWatchdogProcess).Count -gt 0 }
+  }
+  $any = $false
+  foreach ($name in $script:BatonTaskNames) {
+    $task = Get-BatonTask $name
+    if (-not $task) { continue }
+    Enable-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue | Out-Null
+    $check = $already[$name]
+    if ($check -and (& $check)) { $any = $true; continue }
+    if ([string]$task.State -ne 'Running') {
+      Start-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    }
+    $any = $true
+  }
+  return $any
+}
+
+function Stop-BatonScheduledTasks {
+  foreach ($name in $script:BatonTaskNames) {
+    $task = Get-BatonTask $name
+    if ($task -and [string]$task.State -eq 'Running') {
+      Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function Start-BatonServerHidden {
+  if (@(Get-BatonServerProcess).Count -gt 0) { return $false }
+  $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+  if (-not $node) { throw 'node.exe tidak ditemukan di PATH. Pasang Node.js 20+ dulu.' }
+  $logDir = Join-Path $script:BatonRoot 'logs'
+  New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+  Start-Process -FilePath $node `
+    -ArgumentList 'src/server.js' `
+    -WorkingDirectory $script:BatonRoot `
+    -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
+    -RedirectStandardError (Join-Path $logDir 'server.err.log') `
+    -WindowStyle Hidden | Out-Null
+  return $true
+}
+
+function Start-BatonTunnelHidden {
+  if (@(Get-BatonTunnelProcess).Count -gt 0) { return 'already' }
+  $mode = Get-BatonTunnelMode
+  $cloudflared = Resolve-BatonCloudflared
+  if (-not $cloudflared) { return 'no-cloudflared' }
+  $port = Get-BatonPort
+  $logDir = Join-Path $script:BatonRoot 'logs'
+  New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+  if ($mode -eq 'named') {
+    $configPath = Join-Path $script:BatonRoot '.cloudflared\config.yml'
+    if (-not (Test-Path $configPath)) { return 'missing-config' }
+    Start-Process -FilePath 'powershell.exe' `
+      -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script:BatonRoot\scripts\run-tunnel.ps1`"" `
+      -WorkingDirectory $script:BatonRoot -WindowStyle Hidden | Out-Null
+    return 'started'
+  }
+
+  Start-Process -FilePath $cloudflared `
+    -ArgumentList @('tunnel', '--url', "http://127.0.0.1:$port", '--no-autoupdate') `
+    -WorkingDirectory $script:BatonRoot `
+    -RedirectStandardOutput (Join-Path $logDir 'quick-tunnel.out.log') `
+    -RedirectStandardError (Join-Path $logDir 'quick-tunnel.err.log') `
+    -WindowStyle Hidden | Out-Null
+  return 'started-quick'
+}
+
+function Start-BatonWatchdogHidden {
+  if (@(Get-BatonWatchdogProcess).Count -gt 0) { return $false }
+  Start-Process -FilePath 'powershell.exe' `
+    -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script:BatonRoot\scripts\watchdog.ps1`"" `
+    -WorkingDirectory $script:BatonRoot -WindowStyle Hidden | Out-Null
+  return $true
+}
+
+function Stop-BatonProcesses {
+  $stopped = 0
+  foreach ($proc in @(Get-BatonWatchdogProcess)) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    $stopped++
+  }
+  foreach ($proc in @(Get-BatonServerProcess)) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    $stopped++
+  }
+  foreach ($proc in @(Get-BatonTunnelProcess)) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    $stopped++
+  }
+  return $stopped
+}
+
+function Wait-BatonLocalHealth {
+  param([int]$Seconds = 45)
+  $deadline = (Get-Date).AddSeconds($Seconds)
+  while ((Get-Date) -lt $deadline) {
+    $health = Test-BatonLocalHealth 3
+    if ($health -and $health.ok) { return $health }
+    Start-Sleep -Milliseconds 800
+  }
+  return $null
+}
+
+function Wait-BatonPublicHealth {
+  param([int]$Seconds = 60)
+  $deadline = (Get-Date).AddSeconds($Seconds)
+  while ((Get-Date) -lt $deadline) {
+    $health = Test-BatonPublicHealth 12
+    if ($health -and $health.ok) { return $health }
+    Start-Sleep -Seconds 2
+  }
+  return $null
+}

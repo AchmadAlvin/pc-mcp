@@ -87,6 +87,9 @@ function Stop-Stack {
     }
   }
   Start-Sleep -Seconds 2
+  Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*watchdog.ps1*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -97,41 +100,22 @@ function Stop-Stack {
 }
 
 function Start-Stack {
-  $serverTask = Get-ScheduledTask -TaskName 'PC MCP Server' -ErrorAction SilentlyContinue
-  if ($serverTask) {
-    Enable-ScheduledTask -TaskName 'PC MCP Server' -ErrorAction SilentlyContinue | Out-Null
-    Start-ScheduledTask -TaskName 'PC MCP Server'
-  } else {
-    Start-Process -FilePath 'powershell.exe' `
-      -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $root 'start.ps1')`"" `
-      -WorkingDirectory $root -WindowStyle Hidden | Out-Null
-  }
+  # baton-start chooses the right mode: scheduled tasks when autostart is enabled (and
+  # re-enables the tasks that Stop-Stack disabled), hidden processes otherwise.
+  & (Join-Path $root 'scripts\baton-start.ps1') -Quiet
+  if ($LASTEXITCODE -ne 0) { throw 'baton-start.ps1 failed after the update' }
 
   $health = Test-LocalHealth 60
   if (-not $health) { throw 'the MCP server did not answer /healthz after the update' }
   Write-Log ("server up: mode={0}" -f $health.mode)
 
-  $tunnelTask = Get-ScheduledTask -TaskName 'PC MCP Tunnel' -ErrorAction SilentlyContinue
-  if ($tunnelTask) {
-    Enable-ScheduledTask -TaskName 'PC MCP Tunnel' -ErrorAction SilentlyContinue | Out-Null
-    Start-ScheduledTask -TaskName 'PC MCP Tunnel'
-  } else {
-    Start-Process -FilePath 'powershell.exe' `
-      -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $root 'scripts\run-tunnel.ps1')`"" `
-      -WorkingDirectory $root -WindowStyle Hidden | Out-Null
+  if ($publicHost) {
+    if (-not (Test-PublicHealth 90)) {
+      throw "https://$publicHost/healthz did not come back after the update"
+    }
+    Write-Log "public health ok: https://$publicHost/healthz"
   }
-
-  if (-not (Test-PublicHealth 90)) {
-    throw "https://$publicHost/healthz did not come back after the update"
-  }
-  if ($publicHost) { Write-Log "public health ok: https://$publicHost/healthz" }
-
-  $watchdogTask = Get-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue
-  if ($watchdogTask) {
-    Enable-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue | Out-Null
-    Start-ScheduledTask -TaskName 'PC MCP Watchdog'
-    Write-Log 'watchdog restarted'
-  }
+  Write-Log 'watchdog restarted'
 }
 
 function Invoke-Rollback([string]$Commit, [string]$Reason) {

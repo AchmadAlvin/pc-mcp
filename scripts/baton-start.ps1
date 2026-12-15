@@ -1,81 +1,141 @@
-# baton - start Baton (server + tunnel) without opening any new window.
-# Uses the Scheduled Tasks / watchdog when they exist (all hidden), otherwise
-# starts the server (and named tunnel, if configured) as hidden processes.
+# baton - start Baton (server + tunnel + watchdog) hidden, then return.
+# No console window is created for the background processes, so the terminal can be closed.
+# Autostart is opt-in: unless `baton_autostart` was enabled, this only starts the current
+# session. A reboot leaves Baton off until the user runs `baton` again.
+param(
+  [switch]$Quiet
+)
+
 $ErrorActionPreference = 'Continue'
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
+$root = $script:BatonRoot
 Set-Location $root
 
-function Get-EnvValue([string]$Name, [string]$Fallback) {
-  $line = Get-Content (Join-Path $root '.env') -ErrorAction SilentlyContinue |
-    Where-Object { $_ -match "^$Name=" } | Select-Object -First 1
-  if (-not $line) { return $Fallback }
-  return (($line -replace "^$Name=", '')).Trim().Trim('"').Trim("'")
+function Say([string]$Message, [string]$Color = '') {
+  if ($Quiet) { return }
+  if ($Color) { Write-Host $Message -ForegroundColor $Color } else { Write-Host $Message }
 }
 
-$port = Get-EnvValue 'PORT' '8787'
-$publicHost = Get-EnvValue 'PUBLIC_HOST' ''
+if (-not (Test-Path (Join-Path $root '.env'))) {
+  Write-Host 'Baton belum dikonfigurasi: file .env tidak ada.' -ForegroundColor Yellow
+  Write-Host 'Jalankan sekali: baton_setup' -ForegroundColor Yellow
+  Write-Host 'Panduan lengkap: baton_help' -ForegroundColor Yellow
+  exit 1
+}
 
-function Get-Health {
-  try {
-    $raw = & curl.exe -s -m 4 "http://127.0.0.1:$port/healthz" 2>$null
-    if ($LASTEXITCODE -eq 0 -and $raw) { return ($raw | ConvertFrom-Json) }
-  } catch { }
-  try { return (Invoke-RestMethod "http://127.0.0.1:$port/healthz" -TimeoutSec 4) } catch { return $null }
+$token = Get-BatonEnvValue 'MCP_TOKEN' ''
+if (-not $token -or $token.Length -lt 16) {
+  Write-Host 'MCP_TOKEN di .env kosong atau terlalu pendek.' -ForegroundColor Yellow
+  Write-Host 'Jalankan: baton_setup   (membuat token baru bila perlu)' -ForegroundColor Yellow
+  exit 1
 }
 
 if (Test-Path (Join-Path $root 'PAUSE')) {
-  Remove-Item (Join-Path $root 'PAUSE') -Force
-  Write-Host 'PAUSE dihapus (server diizinkan menerima request lagi).'
+  Remove-Item (Join-Path $root 'PAUSE') -Force -ErrorAction SilentlyContinue
+  Say 'PAUSE dihapus (server menerima request lagi).'
 }
 
-$health = Get-Health
-if ($health -and $health.ok) {
-  Write-Host "Baton sudah jalan (versi $($health.version), uptime $($health.uptimeSeconds)s)."
-  if ($publicHost) { Write-Host "Publik: https://$publicHost/healthz" }
+# Migration from the old default (autostart tasks always registered): turning autostart off
+# by default also disables already-registered logon tasks, so a reboot no longer starts Baton.
+$autostart = Test-BatonAutostartEnabled
+if (-not $autostart) {
+  $enabledTasks = @($script:BatonTaskNames | Where-Object {
+      $task = Get-BatonTask $_
+      $task -and [string]$task.State -ne 'Disabled'
+    })
+  if ($enabledTasks.Count -gt 0) {
+    Say 'Autostart lama dimatikan (sekarang opt-in lewat baton_autostart).' 'DarkGray'
+    Stop-BatonScheduledTasks
+    Start-Sleep -Seconds 1
+    Disable-BatonAutostart
+  }
+}
+
+$health = Test-BatonLocalHealth 3
+if (-not ($health -and $health.ok)) {
+  if ($autostart) {
+    Start-BatonAutostartTasks | Out-Null
+    # Give the scheduled tasks a moment to spawn their processes.
+    for ($i = 0; $i -lt 10; $i++) {
+      if (@(Get-BatonServerProcess).Count -gt 0) { break }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  try {
+    if (Start-BatonServerHidden) { Say 'Server dimulai (hidden).' }
+  } catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+  }
+}
+
+# The tunnel and watchdog are safe to request every time: both are single-instance.
+$tunnelState = Start-BatonTunnelHidden
+Start-BatonWatchdogHidden | Out-Null
+if ($tunnelState -eq 'missing-config') {
+  Say 'Tunnel bernama belum dikonfigurasi: Baton jalan lokal saja (tanpa URL publik).' 'Yellow'
+  Say 'Pasang URL tetap: powershell -ExecutionPolicy Bypass -File scripts\setup-tunnel.ps1 -Hostname <domainmu>' 'DarkGray'
+} elseif ($tunnelState -eq 'no-cloudflared') {
+  Say 'cloudflared tidak ditemukan: Baton jalan lokal saja (tanpa URL publik).' 'Yellow'
+  Say 'Pasang: winget install Cloudflare.cloudflared' 'DarkGray'
+}
+
+$health = Wait-BatonLocalHealth 45
+if (-not ($health -and $health.ok)) {
+  Write-Host 'Server belum menjawab di /healthz.' -ForegroundColor Red
+  Write-Host 'Cek: baton_logs   (log: logs\server.err.log)' -ForegroundColor Yellow
+  exit 1
+}
+
+$publicHost = Get-BatonEnvValue 'PUBLIC_HOST' ''
+$publicOk = $false
+if ($publicHost) {
+  $publicOk = [bool](Wait-BatonPublicHealth 60)
+}
+
+$quickUrl = $null
+if (-not $publicHost) {
+  for ($i = 0; $i -lt 30; $i++) {
+    $quickUrl = Get-BatonQuickTunnelUrl
+    if ($quickUrl) { break }
+    Start-Sleep -Seconds 1
+  }
+}
+
+if ($Quiet) {
+  Write-Host ("Baton jalan (v{0}, mode {1})." -f $health.version, $health.mode)
   exit 0
 }
 
-function Start-TaskIfPresent([string]$Name) {
-  $task = Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
-  if (-not $task) { return $false }
-  Enable-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue | Out-Null
-  if ([string]$task.State -ne 'Running') {
-    Start-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
+Write-Host ''
+Write-Host '== Baton ==' -ForegroundColor Cyan
+Write-Host ("  Status  : jalan (v{0}, mode {1})" -f $health.version, $health.mode)
+Write-Host ("  Lokal   : http://127.0.0.1:{0}/healthz" -f (Get-BatonPort))
+if ($publicHost) {
+  if ($publicOk) {
+    Write-Host ("  Publik  : https://{0}/healthz - sehat" -f $publicHost) -ForegroundColor Green
+  } else {
+    Write-Host ("  Publik  : https://{0}/healthz - belum menjawab" -f $publicHost) -ForegroundColor Yellow
+    Write-Host '            Tunnel mungkin masih menyala. Cek: baton_logs / baton_status' -ForegroundColor Yellow
   }
-  return $true
+} elseif ($quickUrl) {
+  Write-Host ("  Publik  : {0}" -f $quickUrl) -ForegroundColor Green
+  Write-Host '            URL quick tunnel berubah setiap restart.' -ForegroundColor DarkGray
+} else {
+  Write-Host '  Publik  : tidak aktif (PUBLIC_HOST kosong / tanpa tunnel)' -ForegroundColor DarkGray
 }
-
-$hasWatchdog = Start-TaskIfPresent 'PC MCP Watchdog'
-$hasServerTask = Start-TaskIfPresent 'PC MCP Server'
-$hasTunnelTask = Start-TaskIfPresent 'PC MCP Tunnel'
-
-if (-not $hasWatchdog -and -not $hasServerTask) {
-  # No scheduled tasks yet: start server + named tunnel hidden, directly.
-  & (Join-Path $root 'start.ps1')
-  if ((Test-Path (Join-Path $root '.cloudflared\config.yml')) -and -not $hasTunnelTask) {
-    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -WorkingDirectory $root `
-      -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$root\scripts\run-tunnel.ps1`""
-    Write-Host 'Tunnel dimulai (hidden).'
-  }
+if ($autostart) {
+  Write-Host '  Autostart: aktif (menyala sendiri tiap login Windows)' -ForegroundColor Green
+} else {
+  Write-Host '  Autostart: mati (default; aktifkan dengan baton_autostart)' -ForegroundColor DarkGray
 }
+$serverCount = @(Get-BatonServerProcess).Count
+$tunnelCount = @(Get-BatonTunnelProcess).Count
+$watchdogCount = @(Get-BatonWatchdogProcess).Count
+Write-Host ("  Proses  : server {0} | tunnel {1} | watchdog {2}" -f $serverCount, $tunnelCount, $watchdogCount)
 
-$health = $null
-for ($i = 0; $i -lt 20; $i++) {
-  Start-Sleep -Seconds 3
-  $health = Get-Health
-  if ($health -and $health.ok) { break }
-}
-
-if ($health -and $health.ok) {
-  Write-Host "Baton jalan (versi $($health.version), mode $($health.mode))."
-  Write-Host "Lokal : http://127.0.0.1:$port/healthz"
-  if ($publicHost) {
-    Write-Host "Publik: https://$publicHost/healthz"
-    Write-Host "Connector AI: https://$publicHost/t/<MCP_TOKEN-di-.env>/mcp (token bersifat rahasia, jangan dibagikan)"
-  }
-  Write-Host 'Cek kapan saja: baton_health'
-  exit 0
-}
-
-Write-Host 'Baton belum menjawab. Cek log: logs\server.err.log dan logs\watchdog.log, lalu jalankan baton_health.' -ForegroundColor Yellow
-exit 1
+Write-Host ''
+Write-Host 'URL connector: jalankan baton_connect' -ForegroundColor Cyan
+Write-Host 'Baton berjalan di latar belakang tanpa jendela terminal. Terminal ini boleh ditutup.' -ForegroundColor Green
+Write-Host 'Matikan total: baton_end   |   Cek sehat: baton_health' -ForegroundColor DarkGray
+exit 0

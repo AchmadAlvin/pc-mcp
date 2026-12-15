@@ -2,6 +2,49 @@
 
 All notable changes to PC MCP are documented here.
 
+## 0.7.0 - 2026-12-15
+
+### Changed
+
+- **Lifecycle is hidden and manual by default.** `baton` now starts the server, the tunnel and
+  the watchdog as windowless background processes and returns immediately: no console window has
+  to stay open. Autostart is opt-in: after a shutdown Baton stays off unless `baton_autostart`
+  was run. `baton_end` stops everything and turns autostart off (`-KeepAutostart` keeps it), and
+  `baton` migrates old installs by disabling the previously always-registered logon tasks.
+- `baton_autostart` uses a `.baton-autostart` marker plus the scheduled tasks, disables itself
+  cleanly with `-Off`, and only registers the tunnel task when a named tunnel is configured.
+  `install-autostart.ps1` registers the server always and the tunnel only when it exists,
+  disabling a leftover tunnel task otherwise.
+- The watchdog understands named, quick **and** local-only setups: it starts the matching
+  `cloudflared` mode, reads the quick-tunnel URL from its log for the public check, and keeps
+  supervising the server instead of exiting when `cloudflared` or the tunnel config is missing.
+- `update.ps1` and `rollback.ps1` stop the watchdog first and restart through `baton-start.ps1`,
+  so the post-update stack follows the user's autostart choice instead of re-enabling tasks.
+- Quick tunnel logs moved to `logs\quick-tunnel.*.log`; `baton_logs` shows both tunnel logs.
+
+### Added
+
+- `baton_setup` (`scripts/baton-setup.ps1`, `Setup Baton.bat`): one command for a new install -
+  checks Node 20+/npm/Git/cloudflared, writes `.env` with a fresh token and sandbox root, installs
+  npm dependencies, installs the terminal commands, optionally sets up the named tunnel, then
+  prints the exact next steps.
+- `baton_end` (`scripts/baton-end.ps1`, `terminal\baton_end.cmd`): full stop plus autostart off.
+- `baton-common.ps1`: shared env/health/process/autostart helpers for every `baton_*` command.
+- `baton_help` is now a short tutorial that starts with prerequisites, then setup, first start,
+  connecting the AI, daily commands, autostart, grill and updates.
+- Host detection for `grill_ask`: the request user agent is recorded (`Claude-User`,
+  `openai-mcp/1.0.0`, `Google`), the result carries `client`, `surface`, `next_action` and
+  `host_instruction`-style guidance, and Claude/ChatGPT default to the inline surface (no browser
+  pop-up on the PC) while Gemini keeps the web form. `native_skipped` lists choice/multi
+  questions with fewer than 2 or more than 4 options so the model asks those in text instead of
+  losing them in a native picker.
+- The hosted grill form submits in the background (`x-grill-ajax: 1`, JSON response), so the form
+  tab keeps one history entry and closes itself back to the exact chat tab; the launcher also
+  offers a click-the-button fallback when a popup is blocked.
+- `baton_health` tolerates the first-request latency of the Cloudflare edge (retries with a 30s
+  timeout) instead of reporting a healthy tunnel as broken, and reports autostart plus task
+  state.
+
 ## 0.6.0 - 2026-12-15
 
 ### Added

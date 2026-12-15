@@ -12,7 +12,7 @@ function Check([string]$Label, [bool]$Ok, [string]$Note) {
 }
 
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-$nodeOk = $false; $nodeNote = '(tidak ditemukan — pasang dari https://nodejs.org)'
+$nodeOk = $false; $nodeNote = '(tidak ditemukan - pasang dari https://nodejs.org)'
 if ($nodeCmd) {
   $v = (& node --version 2>$null) -replace '^v', ''
   $major = 0; [void][int]::TryParse(($v -split '\.')[0], [ref]$major)
@@ -42,5 +42,10 @@ if ($entries -contains $terminalDir) {
 }
 
 Write-Host ''
+Write-Host 'Perintah yang tersedia:' -ForegroundColor Cyan
+Write-Host '  baton, baton_setup, baton_end, baton_health, baton_connect, baton_refresh'
+Write-Host '  baton_autostart, baton_stop, baton_resume, baton_status, baton_logs'
+Write-Host '  baton_tools, baton_grill, baton_update, baton_rollback, baton_help'
+Write-Host ''
 Write-Host 'Selesai. Tutup terminal ini, buka lagi, lalu coba: baton_help' -ForegroundColor Green
-Write-Host 'Konfigurasi .env + syarat lengkap ada di tutorial tersebut (langkah 1-4).'
+Write-Host 'Belum punya .env? Jalankan: baton_setup' -ForegroundColor Green
