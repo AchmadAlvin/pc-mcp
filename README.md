@@ -97,6 +97,31 @@ the tunnel.
 
 ---
 
+## Terminal commands (Windows)
+
+One-time setup (adds this repo's `terminal\` folder to your user PATH, and checks the
+prerequisites: Node 20+, Git, cloudflared):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-terminal-commands.ps1
+```
+
+Reopen the terminal, then:
+
+| Command | What it does |
+| --- | --- |
+| `baton` | Start Baton (server + tunnel, no new window) and clear the pause switch |
+| `baton_health` | Health check: local, public, scheduled tasks, processes, tool count |
+| `baton_refresh` | Restart the server process |
+| `baton_autostart` | Start automatically at every Windows logon (hidden tasks + watchdog) |
+| `baton_stop` | Pause the server (answers 503); `baton_stop -Hard` stops it fully |
+| `baton_help` | Short step-by-step tutorial: prerequisites, configuration, daily use |
+
+`baton_help` is the five-minute version of this README: requirements first, then token,
+`MCP_MODE`, `MCP_ROOT` and `PUBLIC_HOST` in `.env`, then connecting your AI client.
+
+---
+
 ## Modes
 
 One URL, one token, one mode. `MCP_MODE` decides what the AI behind that URL may do:
