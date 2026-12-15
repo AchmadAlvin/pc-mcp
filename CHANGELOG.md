@@ -24,8 +24,9 @@ All notable changes to PC MCP are documented here.
 - Terminal commands for Windows (`scripts/install-terminal-commands.ps1` puts them on PATH):
   `baton` (start hidden via tasks/watchdog), `baton_health` (local/public/tasks/process/tool
   count), `baton_refresh`, `baton_autostart` (logon tasks + watchdog), `baton_stop` (soft pause,
-  `-Hard` for a full stop), and `baton_help` (concise in-terminal tutorial: prerequisites first,
-  then step-by-step configuration).
+  `-Hard` for a full stop), `baton_resume`, `baton_status`, `baton_logs`, `baton_tools`,
+  `baton_grill`, `baton_update` / `baton_rollback`, and `baton_help` (concise in-terminal
+  tutorial: prerequisites first, then step-by-step configuration).
 
 ## 0.5.2 - 2026-12-12
 

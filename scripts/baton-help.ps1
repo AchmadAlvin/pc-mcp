@@ -36,9 +36,16 @@ LANGKAH 3 - Pakai
   baton_refresh    restart server
   baton_autostart  nyala otomatis tiap login Windows (tanpa jendela)
   baton_stop       pause (server menjawab 503); baton_stop -Hard = matikan total
+  baton_resume     lepas pause tanpa restart
+  baton_status     status detail (tunnel/DNS + log terakhir)
+  baton_logs       lihat potongan log watchdog/server/tunnel
+  baton_tools      daftar tools yang sedang terdaftar
+  baton_grill      daftar sesi grill (dan -ClearExpired untuk yang lewat)
+  baton_update     cek update aman (tambah -Apply untuk memasang)
+  baton_rollback   kembali ke versi terakhir yang baik
   baton_help       panduan ini
 
-LANGKAH 4 — Hubungkan ke AI
+LANGKAH 4 - Hubungkan ke AI
   Jalankan baton_connect untuk menampilkan URL-nya, lalu di Gemini / Claude / ChatGPT
   tambahkan custom connector / MCP dengan URL tersebut. Nama connector: Baton.
   Setelah mengubah .env atau menambah tools, mulai chat baru karena klien bisa

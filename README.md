@@ -116,6 +116,11 @@ Reopen the terminal, then:
 | `baton_refresh` | Restart the server process |
 | `baton_autostart` | Start automatically at every Windows logon (hidden tasks + watchdog) |
 | `baton_stop` | Pause the server (answers 503); `baton_stop -Hard` stops it fully |
+| `baton_resume` | Clear the pause switch without restarting |
+| `baton_status` / `baton_logs` | Detailed status (tunnel/DNS, log tails) / log tails |
+| `baton_tools` | List the currently registered MCP tools |
+| `baton_grill` | List grill sessions (`-ClearExpired` removes expired ones) |
+| `baton_update` / `baton_rollback` | Safe update check/apply and rollback wrappers |
 | `baton_help` | Short step-by-step tutorial: prerequisites, configuration, daily use |
 
 `baton_help` is the five-minute version of this README: requirements first, then token,
