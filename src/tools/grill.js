@@ -269,8 +269,8 @@ const questionSchema = z.object({
     .optional()
     .describe('Required for choice/multi: the options shown to the human.'),
   required: z.boolean().default(false).describe('Must the human answer this question?'),
-  min: z.number().int().optional().describe('Scale minimum (default 1).'),
-  max: z.number().int().optional().describe('Scale maximum (default 5).'),
+  min: z.number().int().min(-1000).max(1000).optional().describe('Scale minimum (default 1).'),
+  max: z.number().int().min(-1000).max(1000).optional().describe('Scale maximum (default 5).'),
 });
 
 const GRILL_UI_URI = 'ui://baton/grill-form';
@@ -468,7 +468,7 @@ export function registerGrillTools(server) {
     {
       title: 'Grill the human (structured questions)',
       description:
-        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there, and this call WAITS (wait_seconds, default 100) for the in-chat submission, returning the answers directly. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
+        'Put structured clarifying questions to the human. You compose the questions[]. This tool result also carries an inline MCP Apps form (ui://baton/grill-form): on hosts that render it (Claude, ChatGPT) the form appears in the chat itself — call with surface=\'inline\' there, and this call WAITS (wait_seconds, default 110) for the in-chat submission, returning the answers directly. On hosts without inline UI (e.g. Gemini) use the default surface: a browser window opens on the user PC with the same form and this call waits the same way; the form_url in the result is the fallback link if nobody answers in time. The link expires after MCP_GRILL_TTL_MS (default 24h). If this call is cut off on your client, the session still survives server-side; then call grill_result without session_id to fetch the latest session.',
       _meta: { ui: { resourceUri: GRILL_UI_URI } },
       inputSchema: {
         title: z.string().max(120).optional().describe('Form heading, e.g. "Grill: SSO login". Default "Grill".'),
@@ -485,7 +485,7 @@ export function registerGrillTools(server) {
           .min(0)
           .max(MAX_WAIT_SECONDS)
           .optional()
-          .describe('How long to wait for the submission (default 100 when the local browser opens; 0 returns the link at once). Max 110 to stay inside the HTTP request timeout.'),
+          .describe('How long to wait for the submission (default 110 when the local browser opens; 0 returns the link at once). Max 110 to stay inside the HTTP request timeout.'),
         open_local: z
           .boolean()
           .default(true)
@@ -529,7 +529,7 @@ export function registerGrillTools(server) {
         'Store the human answers for a grill session created by grill_ask. The inline MCP Apps form calls this through the host when the human submits in chat; it wakes the waiting grill_ask call, which then returns the answers to the model. answers maps question id to a string, string array (multi), or number (scale).',
       inputSchema: {
         session_id: z.string().min(1).max(80).describe('The session_id returned by grill_ask.'),
-        answers: z.record(z.string(), z.unknown()).describe('Question id -> answer value.'),
+        answers: z.looseObject({}).describe('Question id -> answer value (string, number, or string array).'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },

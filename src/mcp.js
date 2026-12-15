@@ -41,7 +41,7 @@ function buildInstructions() {
       `Write tools can create, edit, move, copy and delete ${config.allowOutsideRoot ? 'anywhere on the local filesystem' : 'inside the sandbox'}. Delete needs confirm=true. fs_edit keeps a backup (undo with fs_restore); after a write report the returned sha256.`,
     );
     parts.push(
-      'Grill: when requirements are unclear, use grill_ask to put structured questions to the human (you compose them). If your client renders MCP Apps UI inline (Claude/ChatGPT), pass surface="inline" so the form appears in this chat and answers return in the same call. Otherwise (e.g. Gemini) a browser window opens on the user PC with the form and the call waits; on "pending" give the user form_url and call grill_result(session_id) when they say they are done.',
+      'Grill: when requirements are unclear, use grill_ask to put structured questions to the human (you compose them). If your client renders MCP Apps UI inline (Claude/ChatGPT), pass surface="inline" so the form appears in this chat and answers return in the same call. Otherwise (e.g. Gemini) a browser window opens on the user PC with the form and the call waits; on "pending" give the user form_url and call grill_result(session_id) when they say they are done. If the grill tools are missing from your callable list, your connector tool list is stale: tell the user to toggle the Baton connector off and on (or disconnect/reconnect it) and start a new chat.',
     );
   } else {
     parts.push('This server is read-only: it cannot write, delete or move files.');
