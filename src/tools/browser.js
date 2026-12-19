@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { findExecutable } from '../platform.js';
 import { resolveInside, toRelative } from '../safety.js';
 import { imageResult, json, tool, formatBytes } from '../result.js';
 
@@ -42,13 +43,42 @@ async function ensurePage() {
 
   if (!state.context) {
     await fsp.mkdir(config.browserProfile, { recursive: true });
-    state.context = await chromium.launchPersistentContext(config.browserProfile, {
+    const baseOptions = {
       headless: config.browserHeadless,
-      channel: process.env.MCP_BROWSER_CHANNEL || 'chrome',
       viewport: { width: 1280, height: 900 },
       timeout: config.browserTimeoutMs,
       args: ['--no-first-run', '--no-default-browser-check'],
-    });
+    };
+    // Prefer the configured channel (default: Google Chrome). On Linux, fall back to any
+    // installed Chromium-family browser when Chrome is not present.
+    const configuredChannel = process.env.MCP_BROWSER_CHANNEL;
+    const attempts = [];
+    if (configuredChannel) {
+      attempts.push({ ...baseOptions, channel: configuredChannel });
+    } else {
+      attempts.push({ ...baseOptions, channel: 'chrome' });
+      const fallback = findExecutable([
+        'google-chrome-stable',
+        'google-chrome',
+        'chromium',
+        'chromium-browser',
+        'brave-browser',
+        'microsoft-edge',
+        'microsoft-edge-stable',
+      ]);
+      if (fallback) attempts.push({ ...baseOptions, executablePath: fallback });
+    }
+
+    let lastError;
+    for (const options of attempts) {
+      try {
+        state.context = await chromium.launchPersistentContext(config.browserProfile, options);
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!state.context) throw lastError;
     state.context.on('close', () => {
       state.context = null;
       state.page = null;

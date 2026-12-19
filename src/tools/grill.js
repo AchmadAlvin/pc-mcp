@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { isWindows, isMac, findExecutable } from '../platform.js';
 import { requestContext } from '../safety.js';
 import { json, tool } from '../result.js';
 
@@ -83,6 +84,18 @@ export function isGrillExpired(session) {
   return Number.isFinite(expiry) && Date.now() > expiry;
 }
 
+function allowedHost(rawHost) {
+  const host = String(rawHost ?? '').trim().toLowerCase();
+  if (!host || host.length > 255) return null;
+  if (!/^[a-z0-9.-]+(:\d{1,5})?$/.test(host)) return null;
+  const hostname = host.replace(/:\d+$/, '');
+  const publicHost = config.publicHost.split(':')[0].toLowerCase();
+  if (publicHost && hostname === publicHost) return host;
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return host;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.trycloudflare\.com$/.test(hostname)) return host;
+  return null;
+}
+
 function formUrl(session) {
   // Point at the launcher page: it opens the actual form in a script-created tab, which is
   // what lets the done page close itself and hand focus back to the exact chat tab (opener
@@ -90,19 +103,37 @@ function formUrl(session) {
   const token = formTokenFor(session.id);
   if (config.publicHost) return `https://${config.publicHost}/grill-launch/${token}`;
   const ctx = requestContext.getStore();
-  if (ctx?.host) return `${ctx.protocol || 'http'}://${ctx.host}/grill-launch/${token}`;
+  const host = allowedHost(ctx?.host);
+  if (host) {
+    const protocol = String(ctx?.protocol ?? '').toLowerCase() === 'https' ? 'https' : 'http';
+    return `${protocol}://${host}/grill-launch/${token}`;
+  }
   return `/grill-launch/${token}`;
 }
 
 // Open the form in the PC's default browser so the human can answer while grill_ask waits.
 // This runs in the owner's interactive session (Scheduled Task at logon), so the window is visible.
 async function openLocalBrowser(url) {
-  const quoted = `'${url.replaceAll("'", "''")}'`;
-  await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quoted}`],
-    { timeout: 15_000, windowsHide: true },
-  );
+  if (isWindows) {
+    const quoted = `'${url.replaceAll("'", "''")}'`;
+    await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quoted}`],
+      { timeout: 15_000, windowsHide: true },
+    );
+    return;
+  }
+
+  const candidates = isMac
+    ? [findExecutable('open') && { bin: findExecutable('open'), args: [url] }]
+    : [
+        findExecutable('xdg-open') && { bin: findExecutable('xdg-open'), args: [url] },
+        findExecutable('gio') && { bin: findExecutable('gio'), args: ['open', url] },
+        findExecutable('sensible-browser') && { bin: findExecutable('sensible-browser'), args: [url] },
+      ];
+  const opener = candidates.find(Boolean);
+  if (!opener) throw new Error('No browser opener found (install xdg-utils for xdg-open).');
+  await execFileAsync(opener.bin, opener.args, { timeout: 15_000 });
 }
 
 function normalizeQuestions(questions) {

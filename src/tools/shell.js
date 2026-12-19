@@ -2,6 +2,7 @@ import { spawn, execFile } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { isWindows, findExecutable } from '../platform.js';
 import { resolveInside, toRelative, SecurityError } from '../safety.js';
 import { json, tool } from '../result.js';
 
@@ -10,15 +11,17 @@ const MAX_OUTPUT_CHARS = 512 * 1024;
 // Make PowerShell write UTF-8 (the default is an OEM code page that garbles non-ASCII text).
 const UTF8_PRELUDE = '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;';
 
+const SHELL_LABEL = isWindows ? 'PowerShell' : 'bash';
+
 // Guardrail, not a sandbox. These patterns block the most catastrophic commands.
 // The real boundary is MCP_MODE: do not hand a restricted job to an AI in unrestricted mode.
 const DENY_PATTERNS = [
+  // Windows
   /\bformat(\.com)?\s+[a-z]:/i,
   /\bdiskpart\b/i,
   /\bbcdedit\b/i,
   /\bvssadmin\s+delete\b/i,
   /\bcipher\s+\/w\b/i,
-  /\b(shutdown|restart-computer|stop-computer)\b/i,
   /\breg\s+delete\s+.*hklm/i,
   /\bnet\s+user\s+.*\/delete/i,
   /\b(del|erase)\s+\/[fsq].*[a-z]:\\?\s*$/i,
@@ -26,6 +29,16 @@ const DENY_PATTERNS = [
   /\bremove-item\b.*(-recurse|\/r\b).*\b[a-z]:[\\/]\s*$/i,
   /\btakeown\b.*\/r\b/i,
   /\bicacls\b.*[a-z]:\\\s+\/reset\b/i,
+  // Cross-platform / POSIX
+  /\b(shutdown|restart-computer|stop-computer)\b/i,
+  /\breboot\b|\bpoweroff\b|\bhalt\b|\binit\s+[06]\b/i,
+  /\brm\s+(?:-[a-z]*r[a-z]*|--recursive)\b[^|;&\n]*\s\/(?:\*|\s|$)/i,
+  /\bmkfs(\.\w+)?\b/i,
+  /\bwipefs\b/i,
+  /\bdd\b[^|;&\n]*\bof=\/dev\/(?:sd|nvme|hd|vd|mmcblk|disk)/i,
+  />\s*\/dev\/(?:sd|nvme|hd|vd|mmcblk)\w*/i,
+  /\bchmod\s+(?:-R\s+)?0?777\s+\/(?:\s|$)/i,
+  /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/,
 ];
 
 function checkCommand(command) {
@@ -46,7 +59,37 @@ function sanitizedEnv() {
   return env;
 }
 
+function shellInvocation(command) {
+  if (isWindows) {
+    return {
+      file: 'powershell.exe',
+      args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', UTF8_PRELUDE + command],
+    };
+  }
+  const bash = findExecutable(['bash']);
+  if (bash) return { file: bash, args: ['-c', command] };
+  return { file: findExecutable(['sh']) || '/bin/sh', args: ['-c', command] };
+}
+
 function killTree(pid) {
+  if (!isWindows) {
+    // The child is spawned detached, so -pid addresses its whole process group.
+    const signalGroup = (signal) => {
+      try {
+        process.kill(-pid, signal);
+      } catch {
+        try {
+          process.kill(pid, signal);
+        } catch {
+          // already gone
+        }
+      }
+    };
+    signalGroup('SIGTERM');
+    const force = setTimeout(() => signalGroup('SIGKILL'), 1500);
+    force.unref?.();
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
   });
@@ -57,10 +100,11 @@ export function registerShellTools(server) {
     'shell_run',
     {
       title: 'Run shell command',
-      description:
-        'Run a PowerShell command on the Windows PC. Working directory defaults to the sandbox root. Runs with the same user privileges as the server, so it is NOT limited to the sandbox. Returns exit_code, stdout, stderr (UTF-8). Default timeout 60s (max 300s). Catastrophic commands (format, diskpart, bcdedit, shutdown, registry mass-delete) are blocked.',
+      description: isWindows
+        ? 'Run a PowerShell command on the Windows PC. Working directory defaults to the sandbox root. Runs with the same user privileges as the server, so it is NOT limited to the sandbox. Returns exit_code, stdout, stderr (UTF-8). Default timeout 60s (max 300s). Catastrophic commands (format, diskpart, bcdedit, shutdown, registry mass-delete) are blocked.'
+        : 'Run a bash command on this PC. Working directory defaults to the sandbox root. Runs with the same user privileges as the server, so it is NOT limited to the sandbox. Returns exit_code, stdout, stderr (UTF-8). Default timeout 60s (max 300s). Catastrophic commands (rm -rf /, mkfs, dd to a disk device, shutdown/reboot) are blocked.',
       inputSchema: {
-        command: z.string().min(1).describe('PowerShell command to execute.'),
+        command: z.string().min(1).describe(`${SHELL_LABEL} command to execute.`),
         cwd: z.string().default('.').describe('Working folder relative to the sandbox root.'),
         timeout_ms: z.number().int().min(1000).max(300_000).optional().describe('Timeout in milliseconds.'),
       },
@@ -77,16 +121,14 @@ export function registerShellTools(server) {
       const started = Date.now();
 
       return new Promise((resolve, reject) => {
-        const child = spawn(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', UTF8_PRELUDE + command],
-          {
-            cwd: workdir,
-            env: sanitizedEnv(),
-            windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          },
-        );
+        const invocation = shellInvocation(command);
+        const child = spawn(invocation.file, invocation.args, {
+          cwd: workdir,
+          env: sanitizedEnv(),
+          windowsHide: true,
+          detached: !isWindows,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
 
         // setEncoding keeps multi-byte characters intact when they straddle two chunks.
         child.stdout.setEncoding('utf8');

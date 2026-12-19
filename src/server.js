@@ -92,13 +92,34 @@ function isAuthorized(req) {
   return requestTokens(req).some(tokenMatches);
 }
 
+function isLoopbackAddress(address) {
+  const value = String(address ?? '').trim();
+  return value === '127.0.0.1' || value === '::1' || value === '::ffff:127.0.0.1';
+}
+
+function cleanIp(value) {
+  const candidate = String(value ?? '').trim();
+  // IP literal only: reject arbitrary header values that would pollute rate-limit buckets.
+  if (candidate.length > 64) return '';
+  if (!/^[0-9a-fA-F:.]+$/.test(candidate)) return '';
+  return candidate;
+}
+
 function clientIp(req) {
-  return (req.get('cf-connecting-ip') || req.ip || req.socket.remoteAddress || 'unknown').trim();
+  const remote = req.socket?.remoteAddress ?? '';
+  // cloudflared connects to the local server over loopback and Cloudflare sets
+  // cf-connecting-ip. Only trust that header on loopback connections so a direct or
+  // LAN client cannot spoof its IP to bypass rate limits or forge audit entries.
+  if (isLoopbackAddress(remote)) {
+    const cf = cleanIp(req.get('cf-connecting-ip'));
+    if (cf) return cf;
+  }
+  return cleanIp(req.ip) || cleanIp(remote) || 'unknown';
 }
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', true);
+app.set('trust proxy', 'loopback');
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -324,7 +345,8 @@ const httpServer = app.listen(config.port, config.host, () => {
   console.log('[pc-mcp] listening on', base);
   console.log('[pc-mcp] sandbox root:', config.root);
   console.log('[pc-mcp] version:', version, '| mode:', mode);
-  console.log('[pc-mcp] local MCP URL: <redacted> (run scripts/show-endpoints.ps1 to print it)');
+  const endpointHint = process.platform === 'win32' ? 'scripts/show-endpoints.ps1' : 'scripts/show-endpoints.sh';
+  console.log(`[pc-mcp] local MCP URL: <redacted> (run ${endpointHint} to print it)`);
   console.log('[pc-mcp] health:', `${base}/healthz`);
 });
 

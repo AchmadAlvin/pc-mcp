@@ -104,7 +104,11 @@ check('fs_copy works', c1.ok, c1.text);
 const m1 = await call('fs_move', { from: '.mcp-test/copy.txt', to: '.mcp-test/moved.txt' });
 check('fs_move works', m1.ok, m1.text);
 
-const s1 = await call('shell_run', { command: 'Get-Location; Get-Content .mcp-test/moved.txt; node -v', cwd: '.' });
+const shellCommand =
+  process.platform === 'win32'
+    ? 'Get-Location; Get-Content .mcp-test/moved.txt; node -v'
+    : 'pwd; cat .mcp-test/moved.txt; node -v';
+const s1 = await call('shell_run', { command: shellCommand, cwd: '.' });
 check(
   'shell_run executes',
   s1.ok && /baris kedua/.test(s1.text) && /v\d+\./.test(s1.text),

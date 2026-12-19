@@ -7,6 +7,7 @@ import { config, realRoot } from './config.js';
 export const requestContext = new AsyncLocalStorage();
 
 const SECRET_PATTERNS = [
+  /^\.git$/i,
   /^\.ssh$/i,
   /^\.aws$/i,
   /^\.azure$/i,
@@ -54,7 +55,7 @@ export class SecurityError extends Error {
 
 function assertInside(relative) {
   if (relative === '') return;
-  if (path.isAbsolute(relative) || relative.startsWith('..')) {
+  if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
     throw new SecurityError('Path is outside the sandbox root.');
   }
 }
@@ -88,11 +89,21 @@ export function isIgnoredName(name) {
   return IGNORED_DIRS.has(name);
 }
 
+// Windows ignores trailing dots and spaces when resolving a path component,
+// so ".env " or "id_rsa." can open the real ".env" / "id_rsa". Normalize before matching.
+function normalizeSegment(segment) {
+  return segment.replace(/[ .]+$/g, '');
+}
+
 export function isSecretPath(target) {
   if (config.allowSecrets) return false;
   const relative = path.relative(realRoot, target);
   const segments = relative.split(path.sep).filter(Boolean);
-  return segments.some((segment) => SECRET_PATTERNS.some((pattern) => pattern.test(segment)));
+  return segments.some((segment) => {
+    const normalized = normalizeSegment(segment);
+    if (!normalized) return false;
+    return SECRET_PATTERNS.some((pattern) => pattern.test(normalized));
+  });
 }
 
 export function resolveInside(input) {
@@ -106,10 +117,13 @@ export function resolveInside(input) {
 
   const target = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(realRoot, raw);
 
-  // Reject NTFS alternate data streams (C:\folder\file.txt:hidden).
-  const withoutDrive = target.slice(2);
-  if (withoutDrive.includes(':')) {
-    throw new SecurityError('Alternate data streams are not allowed.');
+  // Reject NTFS alternate data streams (C:\folder\file.txt:hidden). Colons are legal in
+  // POSIX filenames, so only Windows needs this check.
+  if (process.platform === 'win32') {
+    const withoutDrive = target.slice(2);
+    if (withoutDrive.includes(':')) {
+      throw new SecurityError('Alternate data streams are not allowed.');
+    }
   }
 
   const real = realpathLoose(target);

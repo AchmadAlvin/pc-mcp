@@ -1,11 +1,12 @@
 # PC MCP
 
-**Give a cloud AI agent a controlled door into your Windows PC.**
+**Give a cloud AI agent a controlled door into your Windows or Linux PC.**
 
 PC MCP is a small Model Context Protocol server that lets Gemini Web, Claude, Cursor, or any
-MCP client read and edit files, run PowerShell, use git, drive a separate Chrome window, and
-extract text from PDFs or screenshots. It runs on your machine and is exposed through a
-Cloudflare Tunnel, so the AI never needs your router opened or your PC on a public IP.
+MCP client read and edit files, run PowerShell (Windows) or bash (Linux/macOS), use git, drive
+a separate Chrome/Chromium window, and extract text from PDFs or screenshots. It runs on your
+machine and is exposed through a Cloudflare Tunnel, so the AI never needs your router opened
+or your PC on a public IP.
 
 ```
 AI client (cloud)
@@ -17,9 +18,9 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
                                   your sandbox folder
 ```
 
-> **Read this first:** `shell_run` is **not** sandboxed. It runs PowerShell with your Windows
-> user rights. Anyone with the connector URL can do what you can do. Keep the token secret,
-> start with write/shell/browser disabled, and stop the launcher when you are done.
+> **Read this first:** `shell_run` is **not** sandboxed. It runs PowerShell (Windows) or bash
+> (Linux/macOS) with your user rights. Anyone with the connector URL can do what you can do.
+> Keep the token secret, start with write/shell/browser disabled, and stop the launcher when you are done.
 
 ---
 
@@ -30,13 +31,13 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
 | Read files | list, stat, read, search, recent files, SHA-256 |
 | Write files | write, append, mkdir, move, copy, delete, precise edit, restore backup |
 | Code search | ripgrep search with globs, context, case and literal modes |
-| Shell | PowerShell with timeout and a catastrophic-command blocklist |
+| Shell | PowerShell on Windows; bash on Linux/macOS, with timeout and a catastrophic-command blocklist |
 | Git | status, diff, log, stage + commit (never push) |
 | Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
 | Relay | project_open / project_checkpoint: a different AI continues the task from .mymcp/ |
 | Grill | grill_ask / grill_result: structured questions to the human via a hosted form page |
 | Screen | screen_capture as a downscaled JPEG image (unrestricted mode) |
-| Documents | PDF text extraction and Windows OCR through `shell_run` |
+| Documents | PDF text extraction and OCR (Windows OCR on Windows, Tesseract on Linux/macOS) through `shell_run` |
 | Safety | sandbox paths, secret-file deny list, audit log, rate limit, pause switch |
 
 The server also exposes a `capabilities` tool. The included instructions tell the model to use
@@ -46,16 +47,20 @@ it instead of guessing, and to quote real paths, exit codes and hashes when clai
 
 ## Requirements
 
-- **Windows 10 or 11**
+- **Windows 10 or 11**, or **Linux** (Arch Linux is tested; the server is pure Node/ESM and
+  should work on any distro), or **macOS** (best effort)
 - **Node.js 20+**
 - **cloudflared** (Cloudflare Tunnel)
-- **Chrome** for browser automation (optional)
+- **Chrome** (Windows/macOS) or **Chrome/Chromium** (Linux) for browser automation (optional)
 - **ripgrep** for faster `code_search` (optional, there is a fallback)
 - **Poppler** for `pdftotext` (optional, for PDF text)
+- **Tesseract** for OCR on Linux/macOS (optional; Windows uses built-in Windows OCR)
+- Linux screen capture (optional): **grim** on Wayland, or **scrot** / ImageMagick **import** on X11,
+  plus ImageMagick (`magick`/`convert`) or **ffmpeg** to produce the JPEG
 - A Cloudflare account with a domain for a stable URL (optional; quick tunnels work without one)
 - An MCP client that supports Streamable HTTP, such as a Gemini custom connector
 
-Install the basics with winget:
+Install the basics on Windows with winget:
 
 ```powershell
 winget install OpenJS.NodeJS.LTS
@@ -63,9 +68,22 @@ winget install Cloudflare.cloudflared
 winget install BurntSushi.ripgrep.MSVC
 ```
 
+On Arch Linux:
+
+```bash
+sudo pacman -S nodejs npm cloudflared ripgrep poppler xdg-utils
+# optional browser / screen capture / OCR
+sudo pacman -S chromium imagemagick grim tesseract tesseract-data-eng
+```
+
+On Debian/Ubuntu the equivalents are `nodejs npm cloudflared ripgrep poppler-utils xdg-utils`,
+plus optional `chromium imagemagick grim tesseract-ocr ffmpeg` (`scrot` for X11).
+
 ---
 
 ## Quick start
+
+### Windows
 
 ```powershell
 git clone https://github.com/AchmadAlvin/pc-mcp.git
@@ -77,6 +95,29 @@ cd pc-mcp
 # commands on PATH, sets up the named tunnel if chosen, and offers to start Baton.
 powershell -ExecutionPolicy Bypass -File scripts\baton-setup.ps1
 ```
+
+### Linux / macOS
+
+```bash
+git clone https://github.com/AchmadAlvin/pc-mcp.git
+cd pc-mcp
+npm install
+
+# Write .env with a random token, sandbox folder, mode and port.
+scripts/setup.sh --root ~/Projects --mode standard --port 8787
+
+# Start the server + Cloudflare quick tunnel (Ctrl+C stops both).
+scripts/run-all.sh
+```
+
+`scripts/run-all.sh` needs `cloudflared` for the public URL. Without it, it still runs the
+server locally and prints the local connector URL. `scripts/show-endpoints.sh` prints the
+local/public URLs and current health.
+
+> Linux note: the `baton_*` terminal commands, Windows Scheduled Task helpers, autostart,
+> watchdog, and safe-update/rollback PowerShell scripts are still Windows-only. On Linux use
+> `scripts/setup.sh`, `scripts/run-all.sh`, `scripts/show-endpoints.sh`, and your init system
+> (for example a systemd user unit) if you want Baton running in the background.
 
 Close that terminal, open a new one (so the new commands are on PATH), then:
 
@@ -440,7 +481,8 @@ step-by-step move, including which `.env` keys become a mode preset.
 
 ## Configuration
 
-Copy `.env.example` to `.env`, or let `baton_setup` (`scripts/baton-setup.ps1`) generate it.
+Copy `.env.example` to `.env`, or let `scripts/setup.sh` (Linux/macOS) or `scripts/setup.ps1`
+/ `baton_setup` (Windows) generate it.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -462,8 +504,9 @@ Copy `.env.example` to `.env`, or let `baton_setup` (`scripts/baton-setup.ps1`) 
 | `MCP_STALE_HOURS` | `12` | `project_open` warns when the handoff is older than this. |
 | `MCP_BACKUP_KEEP` | `10` | `fs_edit` backups kept per file in `logs/backups`; older ones are pruned. |
 | `MCP_SHELL_TIMEOUT_MS` | `60000` | Default shell timeout (max 300000). |
-| `MCP_BROWSER_HEADLESS` | `0` | `0` = visible Chrome, `1` = headless. |
-| `MCP_BROWSER_PROFILE` | `%LOCALAPPDATA%\pc-mcp\browser-profile` | Separate Chrome profile. |
+| `MCP_BROWSER_HEADLESS` | `0` | `0` = visible Chrome/Chromium, `1` = headless. |
+| `MCP_BROWSER_CHANNEL` | `chrome` | Playwright browser channel (`chrome`, `msedge`, ...). Unset on Linux falls back to an installed Chrome/Chromium binary. |
+| `MCP_BROWSER_PROFILE` | platform-specific | Separate browser profile: `%LOCALAPPDATA%\pc-mcp\browser-profile` on Windows, `~/.config/pc-mcp/browser-profile` on Linux, `~/Library/Application Support/pc-mcp/browser-profile` on macOS. |
 | `MCP_BROWSER_TIMEOUT_MS` | `30000` | Navigation/action timeout. |
 | `MCP_GRILL_TTL_MS` | `86400000` | Grill form sessions expire after this (default 24h). Form links use `PUBLIC_HOST` when set. |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per-IP request limit. |
@@ -508,7 +551,7 @@ Start safe: leave `MCP_MODE=restricted` and move up only when you trust the AI.
 | `fs_edit` | Replace an exact unique string, with backup and SHA-256 verification. |
 | `fs_restore` | Restore a file from an `fs_edit` backup. |
 | `git_commit` | Stage and commit; refuses empty commits; never pushes. |
-| `shell_run` | Run PowerShell with a timeout and blocklist. |
+| `shell_run` | Run PowerShell (Windows) or bash (Linux/macOS) with a timeout and blocklist. |
 
 `fs_edit` refuses ambiguous matches instead of guessing. Include surrounding lines to make the
 match unique. Backups live in `logs/backups/<id>/`.
@@ -539,7 +582,7 @@ The Gemini connector forwards text blocks only. Images are not sent to the model
 does text extraction on the PC:
 
 ```powershell
-# PDF with a text layer (Poppler must be on PATH).
+# Windows
 pdftotext -layout -f 1 -l 5 "document.pdf" -
 
 # Wrapper with scan detection and a character cap.
@@ -547,6 +590,18 @@ pdftotext -layout -f 1 -l 5 "document.pdf" -
 
 # OCR a screenshot or image with Windows OCR.
 .\scripts\ocr.ps1 -Path "screenshot.png"
+```
+
+```bash
+# Linux / macOS
+pdftotext -layout -f 1 -l 5 "document.pdf" -
+
+# Wrapper with scan detection and a character cap.
+node scripts/pdf-text.js --path "document.pdf" --from 1 --to 5 --max-chars 15000
+
+# OCR a screenshot or image with Tesseract (install language data, e.g. tesseract-data-eng).
+node scripts/ocr.js --path "screenshot.png"
+node scripts/ocr.js --path "screenshot.png" --language eng
 ```
 
 A scanned PDF has no text layer. Render its pages to images first, then run OCR. OCR returns
@@ -611,9 +666,10 @@ npm run test:client
 | Model claims success but file did not change | Ask for `verified`, `sha256_after` and `backup_id`; check `logs/audit.jsonl`. |
 | `fs_edit` says "matches N times" | Add surrounding context, or use `replace_all=true` intentionally. |
 | PDF text is empty | Likely a scanned PDF; render pages to images and run OCR. |
-| OCR punctuation is wrong | Windows OCR language quality varies; it returns text, not layout. |
-| Browser tool missing | Set `MCP_ENABLE_BROWSER=1`, install Chrome, restart the launcher. |
-| Browser fails to open | Close an old automation Chrome window; profile is in `%LOCALAPPDATA%\pc-mcp`. |
+| OCR punctuation is wrong | Windows OCR / Tesseract language quality varies; it returns text, not layout. |
+| Browser tool missing | Set `MCP_ENABLE_BROWSER=1`, install Chrome/Chromium, restart the launcher. |
+| Browser fails to open | Close an old automation browser window; Windows profile is in `%LOCALAPPDATA%\pc-mcp`, Linux in `~/.config/pc-mcp`. |
+| Linux screen capture empty | Wayland needs `grim`; X11 needs `scrot` or ImageMagick `import`; JPEG conversion needs ImageMagick or `ffmpeg`. |
 | Ref expired | Take a new `browser_snapshot`; never reuse old refs. |
 | Captcha or bot detection | No bypass. Complete it manually in the automation window. |
 | Tunnel does not connect | `Get-Content logs\named-tunnel.err.log -Tail 30`; check `cloudflared tunnel info pc-mcp`. |
@@ -628,6 +684,7 @@ PC MCP.bat                 one-click start (hidden, no window left open)
 Setup Baton.bat            one-click first-time setup
 src/
   config.js                env, sandbox root, limits, feature flags
+  platform.js              OS detection and executable lookup
   server.js                Express, auth, rate limit, logging, health, pause
   mcp.js                   MCP server factory, instructions, capabilities
   safety.js                path sandbox, secret policy, audit, rate limiter
@@ -635,7 +692,7 @@ src/
   tools/fs.js              list/stat/read/search/recent
   tools/search.js          code_search (ripgrep + fallback)
   tools/write.js           write/append/mkdir/move/copy/delete/edit/restore
-  tools/shell.js           shell_run (PowerShell)
+  tools/shell.js           shell_run (PowerShell on Windows, bash on Linux/macOS)
   tools/sys.js             sys_info, disk_usage
   tools/git.js             status/diff/log/commit
   tools/browser.js         browser automation
@@ -650,7 +707,10 @@ scripts/
   baton-autostart.ps1      opt in/out of starting at Windows logon
   baton-health.ps1         local/public/autostart/process/tool-count check
   baton-connect.ps1        print the connector URL(s)
-  setup.ps1                write .env + token (lower-level, still supported)
+  setup.sh                 write .env + token (Linux/macOS)
+  run-all.sh               Linux/macOS supervisor: server + tunnel
+  show-endpoints.sh        print connector URLs and local health (Linux/macOS)
+  setup.ps1                write .env + token (Windows, lower-level, still supported)
   setup-tunnel.ps1         create/route a Cloudflare named tunnel
   run-all.ps1              supervisor: server + tunnel, kill-on-close
   status.ps1               server, process, tunnel, DNS, audit
@@ -665,8 +725,10 @@ scripts/
   show-endpoints.ps1       print the connector URLs and current state
   check-cloudflare.ps1     verify DNS, tunnel and edge configuration
   edge-setup.mjs           optional Cloudflare WAF/rate-limit rules
-  pdf-text.ps1             PDF text + scan detection
+  pdf-text.ps1             PDF text + scan detection (Windows)
   ocr.ps1                  Windows OCR
+  pdf-text.js              PDF text + scan detection (Linux/macOS, also works on Windows)
+  ocr.js                   Tesseract OCR (Linux/macOS)
   smoke-test.js            end-to-end HTTP smoke test
   smoke-rw.js              CRUD/edit/search/git/shell tests
   smoke-browser.js         browser automation tests

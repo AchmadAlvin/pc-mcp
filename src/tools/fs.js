@@ -293,6 +293,7 @@ export function registerFsTools(server) {
         if (event.type !== 'match') continue;
 
         const file = path.resolve(cwd, event.data.path.text);
+        if (isSecretPath(file)) continue;
         matches.push({
           file: toRelative(file),
           line: event.data.line_number,

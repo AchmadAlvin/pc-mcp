@@ -3,7 +3,7 @@
   "version": "0.8.0",
   "private": true,
   "type": "module",
-  "description": "MCP server that gives a cloud AI agent controlled access to a Windows PC through one URL: files, PowerShell, git, browser automation, screenshots, PDF text and OCR, plus a per-project handoff board.",
+  "description": "MCP server that gives a cloud AI agent controlled access to a Windows or Linux PC through one URL: files, PowerShell/bash, git, browser automation, screenshots, PDF text and OCR, plus a per-project handoff board.",
   "engines": {
     "node": ">=20"
   },
@@ -27,9 +27,11 @@
     "mcp",
     "model-context-protocol",
     "windows",
+    "linux",
     "cloudflare-tunnel",
     "browser-automation",
     "powershell",
+    "bash",
     "handoff"
   ]
 }

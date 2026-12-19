@@ -75,7 +75,11 @@ export const config = {
   browserHeadless: process.env.MCP_BROWSER_HEADLESS === '1',
   browserProfile: path.resolve(
     process.env.MCP_BROWSER_PROFILE ||
-      path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.pc-mcp'), 'pc-mcp', 'browser-profile'),
+      (process.platform === 'win32'
+        ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.pc-mcp'), 'pc-mcp', 'browser-profile')
+        : process.platform === 'darwin'
+          ? path.join(os.homedir(), 'Library', 'Application Support', 'pc-mcp', 'browser-profile')
+          : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'pc-mcp', 'browser-profile')),
   ),
   browserTimeoutMs: numberFromEnv('MCP_BROWSER_TIMEOUT_MS', 30_000),
   maxWriteBytes: numberFromEnv('MAX_WRITE_BYTES', 1_500_000),

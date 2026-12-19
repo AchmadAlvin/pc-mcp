@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  smoke:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -43,6 +43,30 @@ jobs:
           Get-ChildItem src -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
           if ($LASTEXITCODE -ne 0) { exit 1 }
         shell: pwsh
+
+      - name: Smoke tests (modes, handoff, images, single token)
+        run: npm run test:v05
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Node syntax
+        run: |
+          for file in $(find src scripts -name '*.js'); do node --check "$file"; done
+
+      - name: Shell syntax
+        run: for file in scripts/*.sh; do bash -n "$file"; done
 
       - name: Smoke tests (modes, handoff, images, single token)
         run: npm run test:v05
