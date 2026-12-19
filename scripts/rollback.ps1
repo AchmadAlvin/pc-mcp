@@ -69,11 +69,14 @@ foreach ($name in @('PC MCP Watchdog', 'PC MCP Server', 'PC MCP Tunnel')) {
   }
 }
 Start-Sleep -Seconds 2
+$watchdogFull = [IO.Path]::GetFullPath((Join-Path $root 'scripts\watchdog.ps1'))
+$watchdogPattern = '(?i)-File\s+["'']?' + [regex]::Escape($watchdogFull) + '["'']?(\s|$)'
+$serverEntry = ([IO.Path]::GetFullPath((Join-Path $root 'src\server.js'))) -replace '/', '\'
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -like '*watchdog.ps1*' } |
+  Where-Object { $_.CommandLine -and $_.CommandLine -match $watchdogPattern } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' } |
+  Where-Object { $_.CommandLine -and ($_.CommandLine -replace '/', '\').IndexOf($serverEntry, [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
   Where-Object { $_.CommandLine -like "*$root*" -or $_.CommandLine -like "*--url http://127.0.0.1:$port*" } |

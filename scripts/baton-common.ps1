@@ -95,14 +95,51 @@ function Test-BatonPublicHealth {
   return $null
 }
 
+function Test-BatonCommandLineHasPath {
+  param([string]$CommandLine, [string]$Relative)
+  if (-not $CommandLine) { return $false }
+  $expected = ([IO.Path]::GetFullPath((Join-Path $script:BatonRoot $Relative))) -replace '/', '\'
+  $normalized = $CommandLine -replace '/', '\'
+  return ($normalized.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+}
+
 function Get-BatonServerProcess {
-  return @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' })
+  $nodes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue)
+  if ($nodes.Count -eq 0) { return @() }
+  # Own server: the command line carries this repo's absolute src\server.js path. Never match
+  # another project's plain "node src/server.js" by name alone.
+  $owned = @($nodes | Where-Object { Test-BatonCommandLineHasPath $_.CommandLine 'src\server.js' })
+  $ownedIds = @($owned | ForEach-Object { [int]$_.ProcessId })
+  # Older launchers used the bare relative argument. Trust that shape only when the process is
+  # the one listening on Baton's own port (so it is demonstrably ours).
+  $legacy = @($nodes | Where-Object {
+      ($ownedIds -notcontains [int]$_.ProcessId) -and
+      ($_.CommandLine -match '(?i)(^|\s|")src[\\/]server\.js("|\s|$)')
+    })
+  if ($legacy.Count -gt 0) {
+    $pids = @(Get-BatonPortListenerPids)
+    $owned += @($legacy | Where-Object { $pids -contains [int]$_.ProcessId })
+  }
+  return $owned
+}
+
+function Get-BatonPortListenerPids {
+  $port = Get-BatonPort
+  try {
+    return @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop |
+        Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { [int]$_ })
+  } catch {
+    return @()
+  }
 }
 
 function Get-BatonWatchdogProcess {
+  $full = ([IO.Path]::GetFullPath((Join-Path $script:BatonRoot 'scripts\watchdog.ps1')))
+  # Require `-File "<this repo>\scripts\watchdog.ps1"`, so a shell command or editor that only
+  # mentions watchdog.ps1 is never counted or killed.
+  $pattern = '(?i)-File\s+["'']?' + [regex]::Escape($full) + '["'']?(\s|$)'
   return @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*watchdog.ps1*' })
+      Where-Object { $_.CommandLine -and $_.CommandLine -match $pattern })
 }
 
 function Get-BatonTunnelProcess {
@@ -230,8 +267,9 @@ function Start-BatonServerHidden {
   if (-not $node) { throw 'node.exe tidak ditemukan di PATH. Pasang Node.js 20+ dulu.' }
   $logDir = Join-Path $script:BatonRoot 'logs'
   New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+  $entry = Join-Path $script:BatonRoot 'src\server.js'
   Start-Process -FilePath $node `
-    -ArgumentList 'src/server.js' `
+    -ArgumentList "`"$entry`"" `
     -WorkingDirectory $script:BatonRoot `
     -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
     -RedirectStandardError (Join-Path $logDir 'server.err.log') `

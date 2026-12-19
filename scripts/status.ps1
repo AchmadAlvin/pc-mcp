@@ -25,11 +25,14 @@ try {
 }
 
 Section "Processes"
+$serverEntry = ([IO.Path]::GetFullPath((Join-Path $root 'src\server.js'))) -replace '/', '\'
 Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'cloudflared.exe'" |
   Where-Object {
-    $_.CommandLine -like "*src/server.js*" -or
-    $_.CommandLine -like "*$root\.cloudflared*" -or
-    $_.CommandLine -like "*--url http://127.0.0.1:$port*"
+    ($_.Name -eq 'node.exe' -and $_.CommandLine -and ($_.CommandLine -replace '/', '\').IndexOf($serverEntry, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+    ($_.Name -eq 'cloudflared.exe' -and (
+      $_.CommandLine -like "*$root\.cloudflared*" -or
+      $_.CommandLine -like "*--url http://127.0.0.1:$port*"
+    ))
   } |
   ForEach-Object {
     $cmd = $_.CommandLine

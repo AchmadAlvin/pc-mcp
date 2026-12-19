@@ -5,12 +5,10 @@ $ErrorActionPreference = 'SilentlyContinue'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $root
 
+$watchdogFull = [IO.Path]::GetFullPath((Join-Path $root 'scripts\watchdog.ps1'))
+$watchdogPattern = '(?i)-File\s+["'']?' + [regex]::Escape($watchdogFull) + '["'']?(\s|$)'
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
-  Where-Object {
-    $_.CommandLine -like '*watchdog.ps1*' -and
-    $_.CommandLine -notlike '*install-watchdog.ps1*' -and
-    $_.CommandLine -notlike '*uninstall-watchdog.ps1*'
-  } |
+  Where-Object { $_.CommandLine -and $_.CommandLine -match $watchdogPattern } |
   ForEach-Object {
     Stop-Process -Id $_.ProcessId -Force
     Write-Host "stopped watchdog PID $($_.ProcessId)"

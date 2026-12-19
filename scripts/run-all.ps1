@@ -124,10 +124,11 @@ public static class PcMcpJob
 
 function Stop-PcMcpProcesses {
   $killed = 0
+  $serverEntry = ([IO.Path]::GetFullPath((Join-Path $root 'src\server.js'))) -replace '/', '\'
   foreach ($name in @('node.exe', 'cloudflared.exe')) {
     Get-CimInstance Win32_Process -Filter "Name = '$name'" -ErrorAction SilentlyContinue |
       Where-Object {
-        ($_.Name -eq 'node.exe' -and ($_.CommandLine -like '*src\server.js*' -or $_.CommandLine -like '*src/server.js*')) -or
+        ($_.Name -eq 'node.exe' -and $_.CommandLine -and ($_.CommandLine -replace '/', '\').IndexOf($serverEntry, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
         ($_.Name -eq 'cloudflared.exe' -and (
           $_.CommandLine -like "*$TunnelName*" -or
           $_.CommandLine -like "*$root\.cloudflared*" -or
@@ -214,7 +215,7 @@ $quickUrl = $null
 try {
   # 1. MCP server
   $server = Start-Process -FilePath $node `
-    -ArgumentList 'src/server.js' `
+    -ArgumentList "`"$(Join-Path $root 'src\server.js')`"" `
     -WorkingDirectory $root `
     -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
     -RedirectStandardError (Join-Path $logDir 'server.err.log') `

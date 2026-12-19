@@ -49,11 +49,30 @@ if (-not ($health -and $health.ok)) {
       Start-Sleep -Milliseconds 500
     }
   }
-  try {
-    if (Start-BatonServerHidden) { Say 'Server dimulai (hidden).' }
-  } catch {
-    Write-Host $_.Exception.Message -ForegroundColor Red
-    exit 1
+  # A server process may exist but be hung or still booting. Give it a short grace period to
+  # answer, then replace it instead of waiting 45 s and failing with "tidak menjawab".
+  if (@(Get-BatonServerProcess).Count -gt 0) {
+    for ($i = 0; $i -lt 20; $i++) {
+      $health = Test-BatonLocalHealth 2
+      if ($health -and $health.ok) { break }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  if (-not ($health -and $health.ok)) {
+    $stale = @(Get-BatonServerProcess)
+    if ($stale.Count -gt 0) {
+      Say 'Server yang ada tidak menjawab; memulai ulang server...' 'DarkGray'
+      foreach ($proc in $stale) {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+      }
+      Start-Sleep -Milliseconds 800
+    }
+    try {
+      if (Start-BatonServerHidden) { Say 'Server dimulai (hidden).' }
+    } catch {
+      Write-Host $_.Exception.Message -ForegroundColor Red
+      exit 1
+    }
   }
 }
 
@@ -76,13 +95,14 @@ if (-not ($health -and $health.ok)) {
 }
 
 $publicHost = Get-BatonEnvValue 'PUBLIC_HOST' ''
+$tunnelUsable = ($tunnelState -ne 'missing-config' -and $tunnelState -ne 'no-cloudflared')
 $publicOk = $false
-if ($publicHost) {
+if ($publicHost -and $tunnelUsable) {
   $publicOk = [bool](Wait-BatonPublicHealth 60)
 }
 
 $quickUrl = $null
-if (-not $publicHost) {
+if (-not $publicHost -and $tunnelUsable) {
   for ($i = 0; $i -lt 30; $i++) {
     $quickUrl = Get-BatonQuickTunnelUrl
     if ($quickUrl) { break }
@@ -102,6 +122,8 @@ Write-Host ("  Lokal   : http://127.0.0.1:{0}/healthz" -f (Get-BatonPort))
 if ($publicHost) {
   if ($publicOk) {
     Write-Host ("  Publik  : https://{0}/healthz - sehat" -f $publicHost) -ForegroundColor Green
+  } elseif (-not $tunnelUsable) {
+    Write-Host ("  Publik  : https://{0}/healthz - tidak aktif (tunnel belum siap)" -f $publicHost) -ForegroundColor Yellow
   } else {
     Write-Host ("  Publik  : https://{0}/healthz - belum menjawab" -f $publicHost) -ForegroundColor Yellow
     Write-Host '            Tunnel mungkin masih menyala. Cek: baton_logs / baton_status' -ForegroundColor Yellow

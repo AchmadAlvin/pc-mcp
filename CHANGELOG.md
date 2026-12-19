@@ -10,6 +10,18 @@ All notable changes to PC MCP are documented here.
   same instant and each start one. `Start-BatonTunnelHidden` and the watchdog now keep the oldest
   matching tunnel process and stop the extras (`Stop-BatonDuplicateTunnels` /
   `Remove-DuplicateTunnels`).
+- Process ownership: `baton_end`, `baton_refresh`, `baton_stop`, `baton_health`, the watchdog,
+  `status.ps1`, `start.ps1`, `update.ps1`, `rollback.ps1` and `run-all.ps1` matched any
+  `node.exe` running `src/server.js` (or any PowerShell mentioning `watchdog.ps1`). They now
+  require this repo's absolute script path in the command line; a legacy bare
+  `node src/server.js` is only accepted when that process listens on Baton's own port.
+  Baton also launches its server with the absolute path from now on.
+- Pause was fought by the watchdog: while `PAUSE` exists the server answers 503 on purpose, so
+  the watchdog kept "restarting" the server/tunnel every couple of minutes. It now stands by
+  while paused, and `baton_health` shows `[PAUSE]` instead of "tidak menjawab".
+- `baton` no longer waits 60 s for public health (or 30 s for a quick URL) when the tunnel is
+  unavailable (`missing-config` / `no-cloudflared`), and it replaces a hung server process it
+  owns after a short grace period instead of waiting 45 s and failing.
 
 ## 0.8.0 - 2026-12-15
 

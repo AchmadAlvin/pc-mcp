@@ -99,6 +99,35 @@ function Test-LocalHealth {
   } catch { return $false }
 }
 
+function Test-CommandLineHasPath([string]$CommandLine, [string]$Relative) {
+  if (-not $CommandLine) { return $false }
+  $expected = ([IO.Path]::GetFullPath((Join-Path $root $Relative))) -replace '/', '\'
+  $normalized = $CommandLine -replace '/', '\'
+  return ($normalized.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+}
+
+# Only manage node processes that belong to this repo. Older launchers used a bare
+# "src/server.js" argument; accept that only when the process listens on Baton's own port.
+function Get-OwnedServerProcesses {
+  $nodes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue)
+  if ($nodes.Count -eq 0) { return @() }
+  $owned = @($nodes | Where-Object { Test-CommandLineHasPath $_.CommandLine 'src\server.js' })
+  $ownedIds = @($owned | ForEach-Object { [int]$_.ProcessId })
+  $legacy = @($nodes | Where-Object {
+      ($ownedIds -notcontains [int]$_.ProcessId) -and
+      ($_.CommandLine -match '(?i)(^|\s|")src[\\/]server\.js("|\s|$)')
+    })
+  if ($legacy.Count -gt 0) {
+    $pids = @()
+    try {
+      $pids = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop |
+          ForEach-Object { [int]$_.OwningProcess })
+    } catch { }
+    $owned += @($legacy | Where-Object { $pids -contains [int]$_.ProcessId })
+  }
+  return $owned
+}
+
 function Get-TunnelProcesses {
   return @(Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
     Where-Object {
@@ -133,8 +162,9 @@ function Get-QuickTunnelUrl {
 
 function Start-Server {
   Write-Log 'starting MCP server'
+  $entry = Join-Path $root 'src\server.js'
   Start-Process -FilePath $node `
-    -ArgumentList 'src/server.js' `
+    -ArgumentList "`"$entry`"" `
     -WorkingDirectory $root `
     -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
     -RedirectStandardError (Join-Path $logDir 'server.err.log') `
@@ -149,8 +179,7 @@ function Start-Server {
 
 function Restart-Server {
   Write-Log 'restarting unresponsive MCP server'
-  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*src/server.js*' -or $_.CommandLine -like '*src\server.js*' } |
+  Get-OwnedServerProcesses |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 2
   return (Start-Server)
@@ -245,6 +274,19 @@ Write-Log ("watchdog started (interval {0}s, public check {1}s, tunnel '{2}', ho
     $IntervalSeconds, $PublicCheckSeconds, $tunnelName, $publicHost)
 
 while ($true) {
+  # A paused server answers 503 on purpose (baton_stop). Restarting it or the tunnel while the
+  # owner asked for a pause only churns processes, so stand by until PAUSE is removed.
+  if (Test-Path (Join-Path $root 'PAUSE')) {
+    $localFails = 0
+    $publicFails = 0
+    if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 600) {
+      Write-Log 'heartbeat: paused (PAUSE present)'
+      $lastHeartbeat = Get-Date
+    }
+    Start-Sleep -Seconds $IntervalSeconds
+    continue
+  }
+
   # 1. MCP server
   if (Test-LocalHealth) {
     $localFails = 0

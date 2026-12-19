@@ -11,8 +11,10 @@ if (-not (Test-Path ".env")) {
   exit 1
 }
 
+$entry = Join-Path $root 'src\server.js'
+
 if ($Foreground) {
-  node src/server.js
+  node $entry
   exit $LASTEXITCODE
 }
 
@@ -21,8 +23,9 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $outLog = Join-Path $logDir "server.out.log"
 $errLog = Join-Path $logDir "server.err.log"
 
-$existing = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
-  Where-Object { $_.CommandLine -like "*src/server.js*" }
+$expectedEntry = ($entry -replace '/', '\').ToLowerInvariant()
+$existing = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -and ($_.CommandLine -replace '/', '\').ToLowerInvariant().Contains($expectedEntry) }
 
 if ($existing) {
   Write-Host "pc-mcp already running (PID $($existing.ProcessId))."
@@ -30,7 +33,7 @@ if ($existing) {
 }
 
 $process = Start-Process -FilePath "node" `
-  -ArgumentList "src/server.js" `
+  -ArgumentList "`"$entry`"" `
   -WorkingDirectory $root `
   -RedirectStandardOutput $outLog `
   -RedirectStandardError $errLog `

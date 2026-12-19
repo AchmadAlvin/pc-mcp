@@ -31,10 +31,18 @@ Remove-Item "PAUSE" -Force
 $port = Get-EnvValue "PORT" "8787"
 $tunnelName = Get-EnvValue "TUNNEL_NAME" "pc-mcp"
 
+$serverEntry = ([IO.Path]::GetFullPath((Join-Path $root 'src\server.js'))) -replace '/', '\'
+$listenerPids = @()
+try {
+  $listenerPids = @(Get-NetTCPConnection -LocalPort ([int]$port) -State Listen -ErrorAction Stop | ForEach-Object { [int]$_.OwningProcess })
+} catch { }
 $killed = 0
 foreach ($name in @("node.exe", "cloudflared.exe")) {
-  Get-CimInstance Win32_Process -Filter "Name = '$name'" | Where-Object {
-    ($_.Name -eq "node.exe" -and $_.CommandLine -like "*src/server.js*") -or
+  Get-CimInstance Win32_Process -Filter "Name = '$name'" -ErrorAction SilentlyContinue | Where-Object {
+    ($_.Name -eq "node.exe" -and (
+        ($_.CommandLine -and ($_.CommandLine -replace '/', '\').IndexOf($serverEntry, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+        ($_.CommandLine -match '(?i)(^|\s|")src[\\/]server\.js("|\s|$)' -and ($listenerPids -contains [int]$_.ProcessId))
+      )) -or
     ($_.Name -eq "cloudflared.exe" -and (
       $_.CommandLine -like "*$tunnelName*" -or
       $_.CommandLine -like "*$root\.cloudflared*" -or
