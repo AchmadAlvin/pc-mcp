@@ -2,6 +2,15 @@
 
 All notable changes to PC MCP are documented here.
 
+## Unreleased
+
+### Fixed
+
+- Duplicate `cloudflared` tunnels: `baton` and the watchdog could both notice "no tunnel" at the
+  same instant and each start one. `Start-BatonTunnelHidden` and the watchdog now keep the oldest
+  matching tunnel process and stop the extras (`Stop-BatonDuplicateTunnels` /
+  `Remove-DuplicateTunnels`).
+
 ## 0.8.0 - 2026-12-15
 
 ### Added

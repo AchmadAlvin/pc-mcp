@@ -116,6 +116,20 @@ function Get-BatonTunnelProcess {
     })
 }
 
+# Two supervisors (the watchdog and `baton`) can notice "no tunnel" at the same instant and each
+# spawn a cloudflared. Two tunnels for one hostname make the edge flaky, so keep the oldest
+# matching process and stop the extras.
+function Stop-BatonDuplicateTunnels {
+  $tunnels = @(Get-BatonTunnelProcess | Sort-Object CreationDate, ProcessId)
+  if ($tunnels.Count -le 1) { return 0 }
+  $stopped = 0
+  foreach ($proc in @($tunnels | Select-Object -Skip 1)) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    $stopped++
+  }
+  return $stopped
+}
+
 function Get-BatonTunnelMode {
   $mode = (Get-BatonEnvValue 'MCP_TUNNEL_MODE' '').ToLowerInvariant()
   if ($mode) { return $mode }
@@ -226,7 +240,10 @@ function Start-BatonServerHidden {
 }
 
 function Start-BatonTunnelHidden {
-  if (@(Get-BatonTunnelProcess).Count -gt 0) { return 'already' }
+  if (@(Get-BatonTunnelProcess).Count -gt 0) {
+    Stop-BatonDuplicateTunnels | Out-Null
+    return 'already'
+  }
   $mode = Get-BatonTunnelMode
   $cloudflared = Resolve-BatonCloudflared
   if (-not $cloudflared) { return 'no-cloudflared' }
@@ -240,6 +257,12 @@ function Start-BatonTunnelHidden {
     Start-Process -FilePath 'powershell.exe' `
       -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script:BatonRoot\scripts\run-tunnel.ps1`"" `
       -WorkingDirectory $script:BatonRoot -WindowStyle Hidden | Out-Null
+    # Give the wrapper time to spawn cloudflared, then collapse a simultaneous watchdog start.
+    for ($i = 0; $i -lt 12; $i++) {
+      Start-Sleep -Milliseconds 400
+      if (@(Get-BatonTunnelProcess).Count -gt 0) { break }
+    }
+    Stop-BatonDuplicateTunnels | Out-Null
     return 'started'
   }
 
@@ -249,6 +272,11 @@ function Start-BatonTunnelHidden {
     -RedirectStandardOutput (Join-Path $logDir 'quick-tunnel.out.log') `
     -RedirectStandardError (Join-Path $logDir 'quick-tunnel.err.log') `
     -WindowStyle Hidden | Out-Null
+  for ($i = 0; $i -lt 12; $i++) {
+    Start-Sleep -Milliseconds 400
+    if (@(Get-BatonTunnelProcess).Count -gt 0) { break }
+  }
+  Stop-BatonDuplicateTunnels | Out-Null
   return 'started-quick'
 }
 

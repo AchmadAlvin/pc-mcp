@@ -108,6 +108,19 @@ function Get-TunnelProcesses {
     })
 }
 
+# `baton` and the watchdog can both notice "no tunnel" in the same second and each start a
+# cloudflared. Two tunnels for one hostname make the edge flaky, so keep the oldest and stop
+# the extras.
+function Remove-DuplicateTunnels {
+  $tunnels = @(Get-TunnelProcesses | Sort-Object CreationDate, ProcessId)
+  if ($tunnels.Count -le 1) { return 0 }
+  foreach ($proc in @($tunnels | Select-Object -Skip 1)) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    Write-Log ("stopped duplicate cloudflared (PID {0})" -f $proc.ProcessId)
+  }
+  return ($tunnels.Count - 1)
+}
+
 function Get-QuickTunnelUrl {
   foreach ($path in @($quickErrLog, $tunnelErrLog)) {
     if (-not (Test-Path $path)) { continue }
@@ -267,6 +280,11 @@ while ($true) {
         }
       }
     }
+  }
+
+  if ($tunnelEnabled -and @(Get-TunnelProcesses).Count -gt 1) {
+    Remove-DuplicateTunnels | Out-Null
+    $lastTunnelStart = Get-Date
   }
 
   if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 600) {
