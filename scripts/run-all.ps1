@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
 Set-Location $root
 
 $logDir = Join-Path $root 'logs'
@@ -140,6 +141,7 @@ function Stop-PcMcpProcesses {
         $killed++
       }
   }
+  $killed += (Stop-BatonBrowserProcesses)
   if ($killed -gt 0) { Write-Step "cleaned up $killed old process(es)" }
 }
 

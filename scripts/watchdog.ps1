@@ -161,20 +161,47 @@ function Get-QuickTunnelUrl {
 }
 
 function Start-Server {
-  Write-Log 'starting MCP server'
-  $entry = Join-Path $root 'src\server.js'
-  Start-Process -FilePath $node `
-    -ArgumentList "`"$entry`"" `
-    -WorkingDirectory $root `
-    -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
-    -RedirectStandardError (Join-Path $logDir 'server.err.log') `
-    -WindowStyle Hidden | Out-Null
-  for ($i = 0; $i -lt 25; $i++) {
-    Start-Sleep -Seconds 1
-    if (Test-LocalHealth) { Write-Log 'MCP server is up'; return $true }
+  # `baton`, the scheduled server task and the watchdog can all decide to start the server
+  # at the same moment. Serialize the check + spawn so only one node process is created.
+  $mutex = $null
+  $locked = $false
+  try {
+    $mutex = New-Object System.Threading.Mutex($false, 'Local\BatonServerStart')
+    try {
+      $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(20))
+    } catch [System.Threading.AbandonedMutexException] {
+      $locked = $true
+    }
+    if (-not $locked) {
+      Write-Log 'timed out waiting for another server start'
+      return $false
+    }
+    if (@(Get-OwnedServerProcesses).Count -gt 0) {
+      for ($i = 0; $i -lt 10; $i++) {
+        if (Test-LocalHealth) { Write-Log 'MCP server was started by another process'; return $true }
+        Start-Sleep -Seconds 1
+      }
+      Write-Log 'another server process exists but is not healthy; leaving it to the next tick'
+      return $false
+    }
+    Write-Log 'starting MCP server'
+    $entry = Join-Path $root 'src\server.js'
+    Start-Process -FilePath $node `
+      -ArgumentList "`"$entry`"" `
+      -WorkingDirectory $root `
+      -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
+      -RedirectStandardError (Join-Path $logDir 'server.err.log') `
+      -WindowStyle Hidden | Out-Null
+    for ($i = 0; $i -lt 25; $i++) {
+      Start-Sleep -Seconds 1
+      if (Test-LocalHealth) { Write-Log 'MCP server is up'; return $true }
+    }
+    Write-Log 'MCP server did not answer healthz within 25s'
+    return $false
+  } finally {
+    if ($locked) { try { $mutex.ReleaseMutex() } catch { } }
+    if ($mutex) { $mutex.Dispose() }
   }
-  Write-Log 'MCP server did not answer healthz within 25s'
-  return $false
 }
 
 function Restart-Server {

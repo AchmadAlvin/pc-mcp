@@ -27,6 +27,14 @@ const sessionDir = () => path.join(config.logDir, 'grill-sessions');
 const sessionFile = (id) => path.join(sessionDir(), `${id}.json`);
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
+// Form pages carry an opaque token, so the server must map that token back to a session id.
+// Reading every session file for every page view gets slow once sessions accumulate (and the
+// old 500-file cap could hide the latest session). Build the token -> id map once, then keep
+// it current on save/prune. Tokens are still compared through their SHA-256 hash.
+const sessionTokenIndex = new Map();
+let sessionIndexReady = false;
+let sessionIndexBuild = null;
+
 function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
@@ -47,6 +55,7 @@ async function saveSession(session) {
   const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   await fsp.writeFile(tmp, JSON.stringify(session, null, 2), 'utf8');
   await fsp.rename(tmp, file);
+  if (session.token_hash && session.id) sessionTokenIndex.set(session.token_hash, session.id);
 }
 
 export async function loadSession(id) {
@@ -65,18 +74,47 @@ async function listSessions() {
   } catch {
     return [];
   }
+  const files = names.filter((name) => name.endsWith('.json') && name.length <= 90);
   const sessions = [];
-  for (const name of names.slice(0, 500)) {
-    if (!name.endsWith('.json') || name.length > 90) continue;
-    const session = await loadSession(name.slice(0, -5));
-    if (session) sessions.push(session);
+  // Read in small batches: enough parallelism to stay fast, without opening hundreds of
+  // handles at once when the store has grown.
+  for (let index = 0; index < files.length; index += 64) {
+    const batch = await Promise.all(
+      files.slice(index, index + 64).map((name) => loadSession(name.slice(0, -5))),
+    );
+    for (const session of batch) {
+      if (session) sessions.push(session);
+    }
   }
   return sessions;
 }
 
+async function ensureSessionIndex() {
+  if (sessionIndexReady) return;
+  if (sessionIndexBuild) return sessionIndexBuild;
+  sessionIndexBuild = (async () => {
+    for (const session of await listSessions()) {
+      if (session?.id && session?.token_hash) sessionTokenIndex.set(session.token_hash, session.id);
+    }
+    sessionIndexReady = true;
+  })().finally(() => {
+    sessionIndexBuild = null;
+  });
+  return sessionIndexBuild;
+}
+
 export async function getGrillSessionByToken(token) {
-  const sessions = await listSessions();
-  return sessions.find((session) => tokenMatches(session.token_hash, token)) ?? null;
+  if (typeof token !== 'string' || !token) return null;
+  await ensureSessionIndex();
+  const tokenHash = hashToken(token);
+  const id = sessionTokenIndex.get(tokenHash);
+  if (!id) return null;
+  const session = await loadSession(id);
+  if (!session) {
+    sessionTokenIndex.delete(tokenHash);
+    return null;
+  }
+  return tokenMatches(session.token_hash, token) ? session : null;
 }
 
 export function isGrillExpired(session) {
@@ -176,6 +214,7 @@ async function pruneOldSessions() {
     const expiry = Date.parse(session.expires_at ?? '');
     if (Number.isFinite(expiry) && expiry < cutoff) {
       await fsp.rm(sessionFile(session.id), { force: true }).catch(() => {});
+      if (session.token_hash) sessionTokenIndex.delete(session.token_hash);
     }
   }
 }

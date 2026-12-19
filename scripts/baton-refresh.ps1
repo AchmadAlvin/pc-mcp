@@ -11,7 +11,17 @@ if (Test-Path (Join-Path $root 'PAUSE')) {
   Write-Host 'PAUSE dihapus.'
 }
 
-$watchdogRunning = (@(Get-BatonWatchdogProcess).Count -gt 0)
+# Stop the watchdog first. Otherwise it sees the dead server on its next 15 s tick and
+# starts a replacement while this command is also starting one.
+$watchdogTask = Get-BatonTask 'PC MCP Watchdog'
+foreach ($proc in @(Get-BatonWatchdogProcess)) {
+  Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+  Write-Host "Watchdog lama dihentikan (PID $($proc.ProcessId))."
+}
+if ($watchdogTask -and [string]$watchdogTask.State -eq 'Running') {
+  Stop-ScheduledTask -TaskName 'PC MCP Watchdog' -ErrorAction SilentlyContinue | Out-Null
+}
+
 $procs = @(Get-BatonServerProcess)
 if ($procs.Count) {
   foreach ($proc in $procs) {
@@ -21,23 +31,24 @@ if ($procs.Count) {
 } else {
   Write-Host 'Server lama tidak berjalan; memulai yang baru.'
 }
-Start-Sleep -Seconds 2
 
-# If the watchdog is alive it restarts the server by itself; wait for that before starting a
-# second node process, so refresh never races the watchdog into two servers.
-if ($watchdogRunning) {
-  Write-Host 'Menunggu watchdog menyalakan ulang server...'
-  $deadline = (Get-Date).AddSeconds(25)
-  while ((Get-Date) -lt $deadline) {
-    $h = Test-BatonLocalHealth 2
-    if ($h -and $h.ok) {
-      Write-Host ("Server jalan lagi (v{0}, mode {1})." -f $h.version, $h.mode) -ForegroundColor Green
-      exit 0
-    }
-    Start-Sleep -Milliseconds 800
+# A forced server kill does not run its browser cleanup, so release the automation profile.
+Stop-BatonBrowserProcesses | Out-Null
+
+# Wait for the old process to disappear before starting a replacement. This is normally
+# instant, but a process that is still shutting down must not hold the port.
+$deadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $deadline) {
+  if (@(Get-BatonServerProcess).Count -eq 0) { break }
+  Start-Sleep -Milliseconds 250
+}
+if (@(Get-BatonServerProcess).Count -gt 0) {
+  foreach ($proc in @(Get-BatonServerProcess)) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
   }
-  Write-Host 'Watchdog belum menyalakan server; memulai manual...' -ForegroundColor Yellow
+  Start-Sleep -Milliseconds 500
 }
 
+# baton-start starts the server, reuses the running tunnel, and starts the watchdog again.
 & (Join-Path $PSScriptRoot 'baton-start.ps1')
 exit $LASTEXITCODE

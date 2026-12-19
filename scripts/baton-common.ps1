@@ -262,19 +262,35 @@ function Stop-BatonScheduledTasks {
 }
 
 function Start-BatonServerHidden {
-  if (@(Get-BatonServerProcess).Count -gt 0) { return $false }
-  $node = (Get-Command node -ErrorAction SilentlyContinue).Source
-  if (-not $node) { throw 'node.exe tidak ditemukan di PATH. Pasang Node.js 20+ dulu.' }
-  $logDir = Join-Path $script:BatonRoot 'logs'
-  New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-  $entry = Join-Path $script:BatonRoot 'src\server.js'
-  Start-Process -FilePath $node `
-    -ArgumentList "`"$entry`"" `
-    -WorkingDirectory $script:BatonRoot `
-    -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
-    -RedirectStandardError (Join-Path $logDir 'server.err.log') `
-    -WindowStyle Hidden | Out-Null
-  return $true
+  # `baton`, the scheduled server task and the watchdog can all decide to start the server
+  # at the same moment. Serialize the check + spawn so only one node process is created.
+  $mutex = $null
+  $locked = $false
+  try {
+    $mutex = New-Object System.Threading.Mutex($false, 'Local\BatonServerStart')
+    try {
+      $locked = $mutex.WaitOne([TimeSpan]::FromSeconds(20))
+    } catch [System.Threading.AbandonedMutexException] {
+      $locked = $true
+    }
+    if (-not $locked) { throw 'Timed out waiting for another Baton server start.' }
+    if (@(Get-BatonServerProcess).Count -gt 0) { return $false }
+    $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+    if (-not $node) { throw 'node.exe tidak ditemukan di PATH. Pasang Node.js 20+ dulu.' }
+    $logDir = Join-Path $script:BatonRoot 'logs'
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    $entry = Join-Path $script:BatonRoot 'src\server.js'
+    Start-Process -FilePath $node `
+      -ArgumentList "`"$entry`"" `
+      -WorkingDirectory $script:BatonRoot `
+      -RedirectStandardOutput (Join-Path $logDir 'server.out.log') `
+      -RedirectStandardError (Join-Path $logDir 'server.err.log') `
+      -WindowStyle Hidden | Out-Null
+    return $true
+  } finally {
+    if ($locked) { try { $mutex.ReleaseMutex() } catch { } }
+    if ($mutex) { $mutex.Dispose() }
+  }
 }
 
 function Start-BatonTunnelHidden {
@@ -326,6 +342,36 @@ function Start-BatonWatchdogHidden {
   return $true
 }
 
+function Get-BatonBrowserProfile {
+  $custom = Get-BatonEnvValue 'MCP_BROWSER_PROFILE' ''
+  if ($custom) { return [IO.Path]::GetFullPath($custom) }
+  if ($env:LOCALAPPDATA) {
+    return [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'pc-mcp\browser-profile'))
+  }
+  return [IO.Path]::GetFullPath((Join-Path $HOME '.pc-mcp\browser-profile'))
+}
+
+# A forced kill of the node process does not run the server's shutdown hook, so Playwright's
+# Chrome can survive with the automation profile still open. Kill only browsers that use this
+# profile; the user's normal Chrome windows are left alone.
+function Stop-BatonBrowserProcesses {
+  $profile = ((Get-BatonBrowserProfile) -replace '/', '\').TrimEnd('\')
+  if (-not $profile) { return 0 }
+  $stopped = 0
+  $names = @('chrome.exe', 'msedge.exe', 'brave.exe', 'chromium.exe')
+  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object {
+      $names -contains ([string]$_.Name).ToLowerInvariant() -and
+      $_.CommandLine -and
+      (($_.CommandLine -replace '/', '\').IndexOf($profile, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    } |
+    ForEach-Object {
+      Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+      $stopped++
+    }
+  return $stopped
+}
+
 function Stop-BatonProcesses {
   $stopped = 0
   foreach ($proc in @(Get-BatonWatchdogProcess)) {
@@ -340,6 +386,7 @@ function Stop-BatonProcesses {
     Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
     $stopped++
   }
+  $stopped += (Stop-BatonBrowserProcesses)
   return $stopped
 }
 

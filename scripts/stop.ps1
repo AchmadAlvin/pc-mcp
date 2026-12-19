@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = "SilentlyContinue"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
 Set-Location $root
 
 function Get-EnvValue($name, $fallback) {
@@ -55,4 +56,5 @@ foreach ($name in @("node.exe", "cloudflared.exe")) {
   }
 }
 
+$killed += (Stop-BatonBrowserProcesses)
 if ($killed -eq 0) { Write-Host "No PC MCP process is running." }

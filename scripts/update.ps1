@@ -18,6 +18,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
 Set-Location $root
 
 $logDir = Join-Path $root 'logs'
@@ -99,6 +100,7 @@ function Stop-Stack {
   Get-CimInstance Win32_Process -Filter "Name = 'cloudflared.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*$root*" -or $_.CommandLine -like "*--url http://127.0.0.1:$port*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Stop-BatonBrowserProcesses | Out-Null
   Start-Sleep -Seconds 2
 }
 

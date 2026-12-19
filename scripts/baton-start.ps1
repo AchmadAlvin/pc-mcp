@@ -65,6 +65,7 @@ if (-not ($health -and $health.ok)) {
       foreach ($proc in $stale) {
         Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
       }
+      Stop-BatonBrowserProcesses | Out-Null
       Start-Sleep -Milliseconds 800
     }
     try {

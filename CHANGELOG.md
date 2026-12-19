@@ -22,6 +22,19 @@ All notable changes to PC MCP are documented here.
 - `baton` no longer waits 60 s for public health (or 30 s for a quick URL) when the tunnel is
   unavailable (`missing-config` / `no-cloudflared`), and it replaces a hung server process it
   owns after a short grace period instead of waiting 45 s and failing.
+- `baton_refresh` is deterministic and fast again: it stops the watchdog before killing the
+  server, waits for the old owned process to exit, then starts the stack itself. It no longer
+  waits 25 s for a watchdog that only restarts after 3 failed 15 s ticks (and can race it).
+- Server startup is serialized with a named mutex shared by `baton`, the scheduled server task
+  (`start.ps1` now uses the same launcher helper) and the watchdog. Two of them deciding to
+  start at once can no longer create duplicate `node` processes.
+- The Playwright automation browser is cleaned up on forced stops and restarts
+  (`baton_end`, `baton_refresh`, a hung-server replacement, `stop.ps1 -Hard`, `update.ps1`,
+  `rollback.ps1`, `run-all.ps1`). Only Chrome/Edge/Brave/Chromium processes using Baton's
+  `MCP_BROWSER_PROFILE` are stopped, so normal user browser windows stay open.
+- Grill session lookup builds a token-hash-to-session-id index once instead of reading every
+  session file for each form view, and the 500-file cap is gone. Latest-session lookup and
+  pruning now see the whole store (batched reads), and pruning updates the index.
 
 ## 0.8.0 - 2026-12-15
 
