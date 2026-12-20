@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const projectRoot = path.resolve(__dirname, '..');
+export const version = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version;
 
 dotenv.config({ path: path.join(projectRoot, '.env') });
 

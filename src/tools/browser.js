@@ -90,7 +90,7 @@ async function ensurePage() {
   return state.page;
 }
 
-function safeUrl(raw) {
+export function safeUrl(raw) {
   const value = String(raw ?? '').trim();
   if (!value) throw new Error('URL is empty.');
 

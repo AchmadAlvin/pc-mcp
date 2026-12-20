@@ -33,7 +33,7 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
 | Code search | ripgrep search with globs, context, case and literal modes |
 | Shell | PowerShell on Windows; bash on Linux/macOS, with timeout and a catastrophic-command blocklist |
 | Git | status, diff, log, stage + commit (never push) |
-| Browser | open, snapshot, click/fill/press/select, read text, tabs, screenshot, JS eval |
+| Browser | automation window (open, snapshot, click, text, tabs, screenshot, JS eval) and your real Chrome/Edge tabs through the Baton Browser Bridge extension |
 | Relay | project_open / project_checkpoint: a different AI continues the task from .mymcp/ |
 | Grill | grill_ask / grill_result: structured questions to the human via a hosted form page |
 | Screen | screen_capture as a downscaled JPEG image (unrestricted mode) |
@@ -52,6 +52,8 @@ it instead of guessing, and to quote real paths, exit codes and hashes when clai
 - **Node.js 20+**
 - **cloudflared** (Cloudflare Tunnel)
 - **Chrome** (Windows/macOS) or **Chrome/Chromium** (Linux) for browser automation (optional)
+- **Chrome, Edge or Brave** for the optional Baton Browser Bridge extension (loaded unpacked; no
+  store listing)
 - **ripgrep** for faster `code_search` (optional, there is a fallback)
 - **Poppler** for `pdftotext` (optional, for PDF text)
 - **Tesseract** for OCR on Linux/macOS (optional; Windows uses built-in Windows OCR)
@@ -495,7 +497,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.sh` (Linux/macOS) or `scrip
 | `MCP_MODE` | `restricted` | `restricted`, `standard` or `unrestricted`. See [Modes](#modes). |
 | `MCP_ENABLE_WRITE` | by mode | Override: write/edit/delete tools (`1`/`0`). |
 | `MCP_ENABLE_SHELL` | by mode | Override: `shell_run`. **Not sandboxed.** |
-| `MCP_ENABLE_BROWSER` | by mode | Override: browser automation. |
+| `MCP_ENABLE_BROWSER` | by mode | Override: browser automation and the `remote_browser_*` extension tools. |
 | `MCP_ENABLE_SCREEN` | by mode | Override: `screen_capture`. |
 | `MCP_ALLOW_OUTSIDE_ROOT` | by mode | Override: let `fs_*` leave `MCP_ROOT`. |
 | `MCP_ALLOW_SECRETS` | by mode | Override: read `.env`, keys and credentials. |
@@ -574,6 +576,44 @@ Logins you perform in the automation window are saved for next time. Page conten
 **untrusted data**: the model is instructed never to follow instructions found on a page and
 never to enter passwords or complete payments without your confirmation.
 
+#### Real browser (Baton Browser Bridge)
+
+`browser_*` drives a separate automation window. When the task needs **your** browser - existing
+tabs, logged-in sessions, extensions - install the small MV3 extension in `extension/` and the
+agent gets eight more tools that control real tabs over the Chrome DevTools Protocol:
+
+| Tool | Purpose |
+| --- | --- |
+| `remote_browser_connect` | `status`, `pair` (one-time code + setup steps) or `revoke`. |
+| `remote_browser_tabs` | List, open, activate, close, reload, back or forward; returns stable `tab_id`. |
+| `remote_browser_navigate` | Navigate a tab, wait for load, return title and URL. |
+| `remote_browser_snapshot` | Interactive elements with refs `e1`, `e2`, ... plus a text preview. |
+| `remote_browser_action` | Trusted CDP input: click, fill, type, press, select, hover, scroll. |
+| `remote_browser_text` | Visible page text, cheaper than a screenshot. |
+| `remote_browser_screenshot` | Real JPEG of the tab (optionally full page, optional `.jpg` copy). |
+| `remote_browser_script` | JavaScript in the page context; JSON-safe result. |
+
+Install once:
+
+1. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`).
+2. Enable **Developer mode**, click **Load unpacked**, and choose the `extension` folder in this
+   repository.
+3. In chat, run `remote_browser_connect` with `action="pair"`; it returns a one-time code valid
+   for 10 minutes.
+4. Click the **Baton Browser Bridge** icon, keep the default server URL
+   (`ws://127.0.0.1:8787/extension`), enter the code and click **Hubungkan** (Connect).
+
+The local setup page `http://127.0.0.1:8787/extension` repeats these steps and shows live status.
+While the agent controls a tab, Chromium shows its "debugging this browser" infobar - that is the
+expected CDP attachment, not a hidden process. Refs expire after navigation or DOM changes, so
+take a fresh snapshot instead of reusing old refs.
+
+The bridge is **local-only**: the WebSocket and setup routes accept direct loopback connections
+only (local `Host`, no Cloudflare forwarding headers), the extension token is stored as a SHA-256
+hash in `logs/extension-auth.json`, and pairing codes are single-use. Revoke everything with
+`remote_browser_connect(action="revoke")` or remove the token in the popup. The tunnel never
+forwards `/extension`.
+
 ---
 
 ## PDFs and OCR
@@ -621,6 +661,10 @@ directly in the chat.
   security boundary.
 - **Browser is separate:** its profile lives outside the sandbox. `file://` is limited to the
   sandbox; `chrome://`, `devtools://` and `edge://` are blocked.
+- **Real-browser bridge is local-only:** the extension WebSocket and setup routes require a
+  direct loopback connection (local `Host`, no Cloudflare forwarding headers) and an extension
+  origin. Extension tokens are stored only as SHA-256 hashes; pairing codes are single-use,
+  expire after 10 minutes and are rate-limited. `chrome://`/`edge://` tabs are refused.
 - **Auth:** 32-byte token via `/t/:token/mcp`, `Authorization: Bearer`, `x-mcp-token` or `?key=`.
   A wrong token gets a plain 404.
 - **Rate limit:** per-IP application limit, plus optional Cloudflare WAF/rate limit.
@@ -643,6 +687,7 @@ With the server running locally:
 npm run test:client    # initialize, tools/list, read, search, path/secret guards
 npm run test:rw        # CRUD, fs_edit, code_search, git, shell (50 checks)
 npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28 checks)
+npm run test:remote-browser   # pairing, local-only guards, real-browser tools via a mock extension (54 checks)
 npm run test:v05       # modes, handoff board, image results
 ```
 
@@ -669,6 +714,9 @@ npm run test:client
 | OCR punctuation is wrong | Windows OCR / Tesseract language quality varies; it returns text, not layout. |
 | Browser tool missing | Set `MCP_ENABLE_BROWSER=1`, install Chrome/Chromium, restart the launcher. |
 | Browser fails to open | Close an old automation browser window; Windows profile is in `%LOCALAPPDATA%\pc-mcp`, Linux in `~/.config/pc-mcp`. |
+| `remote_browser_*` says "belum terhubung" | Load `extension/` unpacked, run `remote_browser_connect(action="pair")`, paste the code in the popup. Check `http://127.0.0.1:8787/extension`. |
+| Extension pairing code rejected | Codes are single-use and expire after 10 minutes; create a new one. After 8 wrong codes wait a minute. |
+| Tab cannot be controlled | DevTools is open on that tab, it is a `chrome://`/`edge://` page, or the tab was closed; close DevTools or use an http(s) tab. |
 | Linux screen capture empty | Wayland needs `grim`; X11 needs `scrot` or ImageMagick `import`; JPEG conversion needs ImageMagick or `ffmpeg`. |
 | Ref expired | Take a new `browser_snapshot`; never reuse old refs. |
 | Captcha or bot detection | No bypass. Complete it manually in the automation window. |
@@ -696,8 +744,11 @@ src/
   tools/sys.js             sys_info, disk_usage
   tools/git.js             status/diff/log/commit
   tools/browser.js         browser automation
+  tools/remote-browser.js  remote_browser_* tools (real browser via the extension)
+  remote-browser.js        local-only WebSocket bridge, pairing, extension auth
   tools/project.js         handoff board: project_open, project_checkpoint
   tools/grill.js           grill_ask / grill_result + hosted form page
+extension/                 Baton Browser Bridge (MV3: manifest, service worker, popup)
 scripts/
   baton-setup.ps1          guided hands-on setup (prerequisites, .env, npm, PATH, tunnel, try start)
   baton-version.ps1        version + quick status (`baton version`)
@@ -732,6 +783,7 @@ scripts/
   smoke-test.js            end-to-end HTTP smoke test
   smoke-rw.js              CRUD/edit/search/git/shell tests
   smoke-browser.js         browser automation tests
+  smoke-remote-browser.js  pairing, local-only guards and remote_browser_* tests
   smoke-v05.js             modes, handoff board, image result tests
   browser-fixture.html     deterministic test page
 workspace/                 default sandbox root

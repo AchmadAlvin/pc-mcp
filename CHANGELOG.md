@@ -4,6 +4,21 @@ All notable changes to PC MCP are documented here.
 
 ## Unreleased
 
+### Added
+
+- **Real-browser control (Baton Browser Bridge):** eight new `remote_browser_*` tools
+  (`connect`, `tabs`, `navigate`, `snapshot`, `action`, `text`, `screenshot`, `script`) drive
+  tabs in the user's own Chrome/Edge/Brave through a local MV3 extension in `extension/`.
+  The extension uses `chrome.debugger` (CDP) for trusted mouse/keyboard input, element refs
+  from snapshots, covered-element hit-testing, `chrome://`/`edge://` refusal and JPEG
+  screenshots returned as real image content. It is loaded unpacked (no store listing) and
+  pairs with a single-use 10-minute code; only the token hash is stored in
+  `logs/extension-auth.json`. The extension WebSocket and setup routes accept direct loopback
+  connections only and are never exposed through the tunnel; `remote_browser_connect` with
+  `action="revoke"` disconnects and forgets every paired browser.
+- `npm run test:remote-browser` (54 checks): pairing, single-use codes, local-only guards,
+  tool validation and protocol round-trips against a mock extension. Adds the `ws` dependency.
+
 ### Fixed
 
 - Duplicate `cloudflared` tunnels: `baton` and the watchdog could both notice "no tunnel" at the

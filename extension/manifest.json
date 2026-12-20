@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Baton Browser Bridge",
+  "version": "0.8.0",
+  "description": "Connects this Chromium browser to the local Baton MCP server so an AI agent can control your real tabs precisely over CDP.",
+  "minimum_chrome_version": "116",
+  "permissions": ["debugger", "tabs", "storage", "alarms"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Baton Browser Bridge",
+    "default_popup": "popup.html"
+  }
+}

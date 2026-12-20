@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baton Browser Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="logo" aria-hidden="true">B</div>
+    <div>
+      <h1>Baton Browser Bridge</h1>
+      <p id="statusText" class="status">Memeriksa...</p>
+    </div>
+  </header>
+
+  <section class="card">
+    <label for="serverUrl">URL server Baton (lokal)</label>
+    <input id="serverUrl" type="text" spellcheck="false" autocomplete="off" placeholder="ws://127.0.0.1:8787/extension">
+
+    <label for="pairCode">Kode pairing</label>
+    <div class="row">
+      <input id="pairCode" type="text" spellcheck="false" autocomplete="off" placeholder="ABCD-EFGH" maxlength="16">
+      <button id="pairBtn" class="primary" type="button">Hubungkan</button>
+    </div>
+
+    <p id="message" class="message"></p>
+
+    <div class="row secondary">
+      <button id="reconnectBtn" class="ghost" type="button">Sambung ulang</button>
+      <button id="forgetBtn" class="ghost danger" type="button">Lupakan token</button>
+    </div>
+  </section>
+
+  <section class="info">
+    <p id="serverInfo">Server: -</p>
+    <p id="browserInfo">Browser: -</p>
+  </section>
+
+  <footer>
+    <p>Buat kode pairing di chat dengan <code>remote_browser_connect(action="pair")</code>. Ekstensi hanya tersambung ke Baton di komputer ini. Saat agent mengontrol tab, Chrome menampilkan info bar debugger.</p>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

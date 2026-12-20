@@ -7,6 +7,13 @@ import { config, mode, projectRoot } from './config.js';
 import { createMcpServer, version } from './mcp.js';
 import { closeBrowser } from './tools/browser.js';
 import {
+  attachRemoteBrowser,
+  closeRemoteBrowser,
+  getRemoteBrowserStatus,
+  isDirectLocalRequest,
+  renderExtensionSetupPage,
+} from './remote-browser.js';
+import {
   getGrillSessionByToken,
   isGrillExpired,
   renderGrillDonePage,
@@ -336,6 +343,20 @@ app.post('/grill/:token/submit', async (req, res) => {
   }
 });
 
+// Baton Browser Bridge (real-browser extension). Local direct requests only: the tunnel
+// always carries Cloudflare forwarding headers and a public Host header, so remote callers
+// cannot reach the pairing/setup routes or the extension WebSocket.
+if (config.browserEnabled) {
+  app.get('/extension', (req, res) => {
+    if (!isDirectLocalRequest(req)) return res.status(404).type('text/plain').send('Not Found');
+    return res.type('html').send(renderExtensionSetupPage());
+  });
+  app.get('/extension/status', (req, res) => {
+    if (!isDirectLocalRequest(req)) return res.status(404).type('text/plain').send('Not Found');
+    return res.json(getRemoteBrowserStatus());
+  });
+}
+
 app.use((req, res) => {
   res.status(404).type('text/plain').send('Not Found');
 });
@@ -349,6 +370,8 @@ const httpServer = app.listen(config.port, config.host, () => {
   console.log(`[pc-mcp] local MCP URL: <redacted> (run ${endpointHint} to print it)`);
   console.log('[pc-mcp] health:', `${base}/healthz`);
 });
+
+if (config.browserEnabled) attachRemoteBrowser(httpServer);
 
 httpServer.requestTimeout = 120_000;
 httpServer.headersTimeout = 60_000;
@@ -367,6 +390,7 @@ process.on('unhandledRejection', (reason) => {
 function shutdown(signal) {
   console.log(`[pc-mcp] ${signal} received, shutting down`);
   setTimeout(() => process.exit(0), 5000).unref();
+  closeRemoteBrowser();
   closeBrowser().finally(() => {
     httpServer.close(() => process.exit(0));
   });
