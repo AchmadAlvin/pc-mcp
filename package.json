@@ -14,7 +14,8 @@
     "test:rw": "node scripts/smoke-rw.js",
     "test:browser": "node scripts/smoke-browser.js",
     "test:v05": "node scripts/smoke-v05.js",
-    "test:remote-browser": "node scripts/smoke-remote-browser.js"
+    "test:remote-browser": "node scripts/smoke-remote-browser.js",
+    "test:takon": "node scripts/smoke-takon.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

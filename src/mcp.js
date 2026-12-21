@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { config, mode, projectRoot, version } from './config.js';
+import { config, isAskBeforeUseEnabled, mode, projectRoot, version } from './config.js';
 import { registerSysTools } from './tools/sys.js';
 import { registerFsTools } from './tools/fs.js';
 import { registerSearchTools } from './tools/search.js';
@@ -33,6 +33,9 @@ function buildInstructions() {
   const parts = [
     `Mode: ${mode}. ${fsLine} ${secretsLine} Start with fs_list(".").`,
     'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Search inside one project folder, not ".".',
+    isAskBeforeUseEnabled()
+      ? 'Owner preference "baton takon" (ask first): before using Baton for a new task, ask the owner once in one short sentence; if Baton is not running, say once what to run (`baton`, then `baton_connect`) and wait. Never ask for MCP_TOKEN.'
+      : 'Owner preference "baton rasah takon" (do not ask): never ask whether to use Baton, whether it is running, or how to start it. Use the available tools directly and report the results. If a needed tool is missing or the server is unreachable, name the exact command (`baton`) once and keep going with what you have. Still confirm destructive or irreversible actions (delete, overwrite, payments, sending messages) and anything that needs a secret.',
     config.writeEnabled
       ? 'Relay: when you start on a project folder, call project_open(path) first. After every finished sub-task call project_checkpoint with your agent name, so a different AI (any provider, a new chat, another account) can continue exactly where you stopped.'
       : 'Relay: when you start on a project folder, call project_open(path) to see where the last AI stopped.',
@@ -116,6 +119,8 @@ export function createMcpServer() {
           name: config.name,
           version,
           mode,
+          ask_before_use: isAskBeforeUseEnabled(),
+          launcher_preference: isAskBeforeUseEnabled() ? 'takon' : 'rasah-takon',
           sandbox_root: config.root,
           outside_root: config.allowOutsideRoot,
           secrets_blocked: !config.allowSecrets,

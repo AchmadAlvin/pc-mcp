@@ -140,6 +140,11 @@ if ($autostart) {
 } else {
   Write-Host '  Autostart: mati (default; aktifkan dengan baton_autostart)' -ForegroundColor DarkGray
 }
+if (Test-BatonAskEnabled) {
+  Write-Host '  Takon   : takon (AI bertanya dulu sebelum memakai Baton)' -ForegroundColor DarkGray
+} else {
+  Write-Host '  Takon   : rasah takon (AI tidak bertanya lagi; langsung memakai Baton)' -ForegroundColor Green
+}
 $serverCount = @(Get-BatonServerProcess).Count
 $tunnelCount = @(Get-BatonTunnelProcess).Count
 $watchdogCount = @(Get-BatonWatchdogProcess).Count

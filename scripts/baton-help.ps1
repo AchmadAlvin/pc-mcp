@@ -1,5 +1,7 @@
 # baton_help - short step-by-step tutorial, printed in the terminal.
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'baton-common.ps1')
+$askState = Get-BatonAskStateText
 
 $help = @'
 BATON - panduan singkat dari terminal
@@ -52,6 +54,8 @@ DAFTAR PERINTAH / SINTAKS
     baton end                matikan total + matikan autostart
     baton autostart          nyala otomatis tiap login Windows (hidden)
     baton autostart off      matikan autostart (yang sedang jalan tetap jalan)
+    baton rasah takon        AI tidak bertanya lagi soal Baton; langsung pakai
+    baton takon              kembalikan: AI bertanya dulu sebelum memakai Baton
     baton stop               pause sementara (server menjawab 503)
     baton stop hard          hentikan proses, setelan autostart dipertahankan
     baton resume             lepas pause tanpa restart
@@ -65,6 +69,13 @@ DAFTAR PERINTAH / SINTAKS
   Bentuk lengkap juga tersedia: baton_version, baton_help, baton_end, dst.
   Belum dikonfigurasi? Perintah apa pun akan mengarahkanmu ke baton_setup.
 
+TAKON (apakah AI boleh bertanya dulu)
+  Default: takon. AI boleh bertanya sekali sebelum memakai Baton.
+    baton rasah takon      AI tidak bertanya lagi; langsung memakai Baton
+    baton takon            kembali ke default: AI bertanya dulu
+  Status sekarang: __TAKON_STATE__
+  Berlaku untuk chat BARU: instruksi MCP dibaca saat chat dimulai.
+
 GRILL (tanya jawab terstruktur)
   Claude / ChatGPT : memakai pilihan interaktif bawaan mereka
                      (Claude: ask_user_input_v0; ChatGPT: radio/checkbox/slider).
@@ -74,4 +85,4 @@ GRILL (tanya jawab terstruktur)
 
 Catatan: token di .env adalah kunci akses ke PC kamu. Jangan dibagikan.
 '@
-Write-Host $help
+Write-Host $help.Replace('__TAKON_STATE__', $askState)

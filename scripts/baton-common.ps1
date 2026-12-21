@@ -5,6 +5,7 @@
 
 $script:BatonRoot = Split-Path -Parent $PSScriptRoot
 $script:BatonAutostartMarker = Join-Path $script:BatonRoot '.baton-autostart'
+$script:BatonRasahTakonMarker = Join-Path $script:BatonRoot '.baton-rasah-takon'
 $script:BatonTaskNames = @('PC MCP Server', 'PC MCP Tunnel', 'PC MCP Watchdog')
 
 try {
@@ -219,6 +220,26 @@ function Set-BatonAutostartMarker {
   } else {
     Remove-Item $script:BatonAutostartMarker -Force -ErrorAction SilentlyContinue
   }
+}
+
+# `baton rasah takon` creates this marker: the MCP instructions stop asking the owner whether
+# to use Baton. `baton takon` removes it and restores the default (ask once).
+function Test-BatonAskEnabled {
+  return -not (Test-Path $script:BatonRasahTakonMarker)
+}
+
+function Set-BatonAskEnabled {
+  param([bool]$Enabled)
+  if ($Enabled) {
+    Remove-Item $script:BatonRasahTakonMarker -Force -ErrorAction SilentlyContinue
+  } else {
+    Set-Content -Path $script:BatonRasahTakonMarker -Value (Get-Date).ToString('s') -Encoding ASCII
+  }
+}
+
+function Get-BatonAskStateText {
+  if (Test-BatonAskEnabled) { return 'takon (AI bertanya dulu)' }
+  return 'rasah takon (AI tidak bertanya lagi)'
 }
 
 function Disable-BatonAutostart {

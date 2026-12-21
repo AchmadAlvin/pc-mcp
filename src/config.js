@@ -9,6 +9,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const projectRoot = path.resolve(__dirname, '..');
 export const version = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version;
 
+// Launcher preference set by `baton rasah takon` (marker present) and cleared by `baton takon`.
+// It is read on every MCP initialize, so a new chat picks it up without restarting the server.
+export const rasahTakonMarker = path.join(projectRoot, '.baton-rasah-takon');
+export function isAskBeforeUseEnabled() {
+  return !fs.existsSync(rasahTakonMarker);
+}
+
 dotenv.config({ path: path.join(projectRoot, '.env') });
 
 function numberFromEnv(name, fallback) {

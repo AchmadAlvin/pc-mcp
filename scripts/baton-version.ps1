@@ -21,4 +21,10 @@ if (Test-BatonConfigured) {
 } else {
   Write-Host '  Status : belum dikonfigurasi (jalankan: baton_setup)' -ForegroundColor Yellow
 }
+$askState = Get-BatonAskStateText
+if (Test-BatonAskEnabled) {
+  Write-Host ("  Takon  : {0} (ubah: baton rasah takon)" -f $askState)
+} else {
+  Write-Host ("  Takon  : {0} (ubah: baton takon)" -f $askState) -ForegroundColor Green
+}
 Write-Host 'Cek update: baton_update   |   Riwayat perubahan: CHANGELOG.md' -ForegroundColor DarkGray

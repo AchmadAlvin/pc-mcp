@@ -56,6 +56,11 @@ if ($autostart) {
 } else {
   Write-Host '[INFO] Autostart: mati (default; aktifkan dengan baton_autostart)' -ForegroundColor DarkGray
 }
+if (Test-BatonAskEnabled) {
+  Write-Host '[INFO] Takon: takon (AI bertanya dulu sebelum memakai Baton)' -ForegroundColor DarkGray
+} else {
+  Write-Host '[INFO] Takon: rasah takon (AI tidak bertanya lagi; langsung memakai Baton)' -ForegroundColor Green
+}
 foreach ($name in $script:BatonTaskNames) {
   $task = Get-BatonTask $name
   if ($task) { Write-Host ("[INFO] Task {0}: {1}" -f $name, $task.State) }

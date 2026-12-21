@@ -6,6 +6,14 @@ All notable changes to PC MCP are documented here.
 
 ### Added
 
+- **`baton rasah takon` / `baton takon` launcher preference:** `baton rasah takon` sets a
+  persisted no-ask mode so the MCP instructions tell the AI to never ask whether/how to use
+  or start Baton - it just uses the available tools and reports results. `baton takon` removes
+  the marker and restores the default (ask once before using Baton). Stored as the git-ignored
+  marker `.baton-rasah-takon`; the stateless server reads it on every MCP `initialize`, so a new
+  chat picks it up without restarting the server. `baton version`, `baton health`, `baton start`,
+  `baton help` and the `capabilities` tool report the current mode. Also available as
+  `baton_rasah_takon` / `baton_takon`.
 - **Real-browser control (Baton Browser Bridge):** eight new `remote_browser_*` tools
   (`connect`, `tabs`, `navigate`, `snapshot`, `action`, `text`, `screenshot`, `script`) drive
   tabs in the user's own Chrome/Edge/Brave through a local MV3 extension in `extension/`.

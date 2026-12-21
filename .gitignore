@@ -6,6 +6,7 @@ logs/
 *.log
 PAUSE
 .baton-autostart
+.baton-rasah-takon
 .cloudflared/*.json
 .cloudflared/config.yml
 .tunnel/

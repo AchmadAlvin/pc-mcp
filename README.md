@@ -173,6 +173,8 @@ Reopen the terminal, then (every command works both as `baton <perintah>` and
 | `baton health` (`baton_health`) | Health check: local, public, autostart, processes, tool count |
 | `baton refresh` (`baton_refresh`) | Restart the server process |
 | `baton autostart` (`baton_autostart`) | Opt in to starting at every Windows logon (hidden tasks + watchdog); `baton autostart off` / `-Off` disables |
+| `baton rasah takon` (`baton_rasah_takon`) | Tell the AI to stop asking whether/how to use Baton: it uses the tools directly (persisted) |
+| `baton takon` (`baton_takon`) | Restore the default: the AI asks once before using Baton (persisted) |
 | `baton stop` (`baton_stop`) | Pause the server (answers 503); `baton stop hard` / `-Hard` stops it fully |
 | `baton resume` (`baton_resume`) | Clear the pause switch without restarting |
 | `baton status` / `baton logs` | Detailed status (tunnel/DNS, log tails) / log tails |
@@ -183,6 +185,22 @@ Reopen the terminal, then (every command works both as `baton <perintah>` and
 Unconfigured installs never fail silently: commands that need `.env` print what is missing and
 point to `baton_setup`. `baton_help` is the five-minute version of this README: requirements
 first, then guided setup, syntax list, daily commands and optional autostart.
+
+### Ask mode (`baton rasah takon` / `baton takon`)
+
+By default the MCP instructions tell the AI to ask once before using Baton. If you do not want
+that question:
+
+```powershell
+baton rasah takon   # "no need to ask": the AI uses Baton directly
+baton takon         # restore the default: ask once before using Baton
+```
+
+The choice is stored as the marker `.baton-rasah-takon` in the repo folder (git-ignored, never
+a token). The server reads it whenever a chat opens the connector, so **start a new chat**
+(no need to remove the connector) after changing it. Destructive actions (delete, overwrite,
+payments, sending messages) are still confirmed. `baton version`, `baton health` and `baton help`
+show the current state (`takon` or `rasah takon`).
 
 ---
 

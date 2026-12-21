@@ -23,6 +23,8 @@ if /I "%SUB%"=="grill" goto grill
 if /I "%SUB%"=="update" goto update
 if /I "%SUB%"=="rollback" goto rollback
 if /I "%SUB%"=="autostart" goto autostart
+if /I "%SUB%"=="rasah" goto rasahcheck
+if /I "%SUB%"=="takon" goto takon
 
 echo Perintah tidak dikenal: %SUB%
 echo.
@@ -109,4 +111,19 @@ if /I "%~2"=="off" (
 ) else (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\baton-autostart.ps1" %2 %3 %4 %5 %6 %7 %8 %9
 )
+exit /b %ERRORLEVEL%
+
+:rasahcheck
+if /I "%~2"=="takon" goto rasah
+echo Perintah tidak dikenal: %*
+echo.
+echo Gunakan: baton rasah takon
+exit /b 1
+
+:rasah
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\baton-takon.ps1" -NoAsk %3 %4 %5 %6 %7 %8 %9
+exit /b %ERRORLEVEL%
+
+:takon
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\baton-takon.ps1" -Ask %2 %3 %4 %5 %6 %7 %8 %9
 exit /b %ERRORLEVEL%

@@ -47,6 +47,7 @@ Write-Host '  baton (start), baton version, baton help, baton setup, baton end'
 Write-Host '  baton health, baton connect, baton refresh, baton autostart [off]'
 Write-Host '  baton stop [hard], baton resume, baton status, baton logs, baton tools'
 Write-Host '  baton grill, baton update, baton rollback'
+Write-Host '  baton rasah takon (AI tidak bertanya lagi), baton takon (kembalikan)'
 Write-Host '  Bentuk lengkap: baton_setup, baton_version, baton_health, baton_help, dst.'
 Write-Host ''
 Write-Host 'Selesai. Tutup terminal ini, buka lagi, lalu coba: baton_help' -ForegroundColor Green
