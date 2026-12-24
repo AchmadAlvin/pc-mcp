@@ -45,24 +45,24 @@ it instead of guessing, and to quote real paths, exit codes and hashes when clai
 
 ### Baton Lite (default tool surface)
 
-By default the MCP `tools/list` exposes only **4 small tools** instead of 45, cutting the
-fixed payload from ~12.8k tokens to ~1.3k tokens:
+By default the MCP `tools/list` exposes only **2 small tools** instead of 45, cutting the
+fixed payload from ~12.8k tokens to ~0.8k tokens (~3.1k characters for tool definitions plus
+instructions):
 
 | Visible tool | Purpose |
 | --- | --- |
-| `baton` | Run any command: `baton({command:"fs_read", args:{path:"README.md"}})`, `remote_browser_snapshot`, `shell_run`, `cli:<name>`, ... |
-| `baton_help` | On-demand catalog, group guide or exact JSON args for one command/CLI `baton_help("remote_browser_snapshot")` |
+| `baton` | Run any command, including help: `baton({command:"help"})`, `baton({command:"help", args:{topic:"remote_browser_snapshot"}})`, `baton({command:"fs_read", args:{path:"README.md"}})`, `baton({command:"cli:<name>", args:{argv:[...]}})`, ... |
 | `grill_ask` | Structured questions to the human (kept visible so inline MCP Apps `_meta.ui` still works) |
-| `grill_submit` | Submit grill answers from the inline form or host-native UI |
 
 Every other capability (remote browser, automation browser, files, git, project handoff,
-shell, screen, `capabilities`, `ping`, `grill_result`) is still registered and works exactly
-the same through `baton({command, args})`; only the upfront schema list is hidden, and
-`baton_help` prints the exact schema when the model asks. Same handlers, validation, sandbox
-and audit log as before. Optional profile gating is unchanged: in `restricted` mode only
-`baton` + `baton_help` are visible and write/shell/browser commands are not registered at all.
-Set `MCP_TOOL_MODE=full` in `.env` to bring back the legacy one-tool-per-capability list (for
-example if a client cannot call the dispatcher properly).
+shell, screen, `capabilities`, `ping`, `grill_submit`, `grill_result`, `help`) is still
+registered and works exactly the same through `baton({command, args})`; only the upfront
+schema list is hidden, and the `help` command prints the exact schema when the model asks.
+The inline grill form submits answers through `baton({command:"grill_submit", args})`. Same
+handlers, validation, sandbox and audit log as before. Optional profile gating is unchanged:
+in `restricted` mode only `baton` is visible and write/shell/browser/grill commands are not
+registered at all. Set `MCP_TOOL_MODE=full` in `.env` to bring back the legacy
+one-tool-per-capability list (for example if a client cannot call the dispatcher properly).
 
 ---
 
@@ -245,10 +245,11 @@ not about isolation.
 
 Independent of the access mode, `MCP_TOOL_MODE` decides how capabilities are shown to the model:
 
-- `lite` (default) — `tools/list` has `baton`, `baton_help`, plus `grill_ask` / `grill_submit`
-  when write is enabled. All other enabled capabilities are commands of `baton`; the model
-  calls `baton_help()` first and gets exact args on demand. `capabilities` (through `baton`)
-  reports `tool_mode: "lite"`, visible `tools` and all enabled `commands`.
+- `lite` (default) — `tools/list` has `baton` plus `grill_ask` when write is enabled. All other
+  enabled capabilities (including `help`, `grill_submit` and `grill_result`) are commands of
+  `baton`; the model calls `baton({command:"help"})` first and gets exact args on demand.
+  `capabilities` (through `baton`) reports `tool_mode: "lite"`, visible `tools` and all enabled
+  `commands`.
 - `full` — the legacy list with one MCP tool per capability (45 tools in unrestricted mode).
 
 Changing `.env` requires a server restart (`baton refresh`), and the connector tool list only
@@ -314,12 +315,15 @@ example, declares only `roots` + `sampling`. `grill_ask` is the hosted-page fall
    tuned for it:
    - **Claude / ChatGPT** default to `surface: "inline"`: hosts that render MCP Apps UI show the
      `ui://baton/grill-form` resource **inside the chat** and the human submits there; the inline
-     form calls `grill_submit` through the host. No browser window opens on the PC. Preferred on
+     form calls `grill_submit` through the host (in lite mode as
+     `baton({command:"grill_submit", args:{session_id, answers}})`). No browser window opens on
+     the PC. Preferred on
      those hosts is their own native asking UI when the model has one (Claude:
      `ask_user_input_v0` tapped buttons, 1–3 questions and 2–4 options per call; ChatGPT: native
      radio/checkbox/input/textarea/slider components): `grill_ask` returns ready-made
      `native_questions` batches plus a `next_action` instruction for exactly that, and the tapped
-     answers are forwarded back through `grill_submit` under the original question ids. Choice /
+     answers are forwarded back through `grill_submit` (in lite mode via `baton`) under the
+     original question ids. Choice /
      multi questions with fewer than 2 or more than 4 options are listed in `native_skipped` and
      asked in text instead. The MCP Apps form and the link wizard remain as fallbacks.
    - **Gemini** (and other hosts without native asking) stays `auto`: `grill_ask` opens the same
@@ -548,7 +552,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.sh` (Linux/macOS) or `scrip
 | `MCP_ROOT` | `./workspace` | Folder that `fs_*` tools may touch. |
 | `MCP_LOG_DIR` | `./logs` | Where audit, HTTP log and `fs_edit` backups are written. |
 | `MCP_MODE` | `restricted` | `restricted`, `standard` or `unrestricted`. See [Modes](#modes). |
-| `MCP_TOOL_MODE` | `lite` | `lite` (4 visible tools + `baton` dispatcher) or `full` (legacy one tool per capability). |
+| `MCP_TOOL_MODE` | `lite` | `lite` (2 visible tools: `baton` + `grill_ask`, everything else as `baton` commands) or `full` (legacy one tool per capability). |
 | `MCP_CLI_REGISTRY` | `./cli-registry.json` | Local manifest of owner-registered external CLIs (git-ignored). |
 | `MCP_CLI_ENVS_DIR` | `./cli-envs` | Isolated virtualenvs for `baton cli add` (git-ignored). |
 | `MCP_ENABLE_WRITE` | by mode | Override: write/edit/delete tools (`1`/`0`). |
@@ -579,10 +583,12 @@ Start safe: leave `MCP_MODE=restricted` and move up only when you trust the AI.
 ## Tools
 
 In the default **lite** tool mode every name below is a command of the `baton` tool:
-`baton({command:"fs_read", args:{path:"notes.txt"}})`. Call `baton_help()` for the grouped
-catalog, `baton_help("<group>")` for a guide (for example `remote_browser`, `grill`, `fs`) and
-`baton_help("<command>")` for the exact input schema. `grill_ask` and `grill_submit` are also
-visible tools. With `MCP_TOOL_MODE=full` each name is an individual MCP tool again.
+`baton({command:"fs_read", args:{path:"notes.txt"}})`. Call `baton({command:"help"})` for the
+grouped catalog, `baton({command:"help", args:{topic:"remote_browser"}})` for a guide (for
+example `remote_browser`, `grill`, `fs`) and `baton({command:"help", args:{topic:"<command>"}})`
+for one command's exact input schema. `grill_ask` stays visible; `grill_submit` and
+`grill_result` are commands in lite mode. With `MCP_TOOL_MODE=full` each name is an individual
+MCP tool again.
 
 ### Read-only
 
@@ -686,7 +692,7 @@ interactive shell. This is a local manifest + allowlist, not a package installer
 
 ```powershell
 # Owner terminal only. Creates an isolated virtualenv in cli-envs\<name>, pip-installs the
-# package (default pip name: cli-anything-<name>) and saves its --help output for baton_help.
+# package (default pip name: cli-anything-<name>) and saves its --help output for the help command.
 baton cli add gimp [--package <pip-pkg>] [--version <ver>] [--entry <exe-name>] [--allowed a,b,c]
 
 # Or register an executable/script that is already installed locally.
@@ -703,8 +709,8 @@ The agent runs a registered alias as a normal command:
 { "command": "cli:gimp", "args": { "argv": ["--json", "project", "info"] } }
 ```
 
-`baton_help("cli")` lists installed aliases and `baton_help("cli:<name>")` returns the saved
-help text. The runner spawns the manifest executable directly (no shell interpreter, so shell
+`baton({command:"help", args:{topic:"cli"}})` lists installed aliases and `topic:"cli:<name>"`
+returns the saved help text. The runner spawns the manifest executable directly (no shell interpreter, so shell
 metacharacters in `argv` are inert), confines `cwd` to the sandbox, strips `*TOKEN*`/secret
 environment variables, enforces a timeout and caps output. `argv` is required (empty argv and
 interactive REPLs are rejected). If `allowed_subcommands` is set, the first non-flag argument
@@ -785,15 +791,18 @@ With the server running locally:
 npm run test:client    # initialize, tools/list, read, search, path/secret guards
 npm run test:rw        # CRUD, fs_edit, code_search, git, shell (50 checks; works in lite or full)
 npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28 checks; lite or full)
-npm run test:lite      # self-contained: 4-tool surface, help, dispatcher, CLI bridge, grill, image passthrough
+npm run test:lite      # self-contained: 2-tool surface, help, dispatcher, CLI bridge, grill, image passthrough
 npm run test:v05       # self-contained: modes, handoff board, image results (MCP_TOOL_MODE=full)
 npm run test:takon     # self-contained: ask/rasah-takon launcher and live instruction flip
 npm run test:remote-browser   # self-contained: pairing, local-only guards, real-browser tools (mock extension)
+$env:SMOKE_TOOL_MODE = "lite"; $env:SMOKE_PORT = "18891"; npm run test:remote-browser   # same suite through baton in lite mode
 ```
 
 `test:lite`, `test:v05`, `test:takon` and `test:remote-browser` spawn their own temporary
 server(s) and do not need Baton running. `test:client`, `test:rw` and `test:browser` use the
 local server from `.env`; the scripts detect lite mode and route calls through `baton`.
+`test:remote-browser` defaults to `full`; set `SMOKE_TOOL_MODE=lite` (and `SMOKE_PORT` if the
+default test port is busy) to run all eight `remote_browser_*` functions via `baton`.
 
 To test through the public URL:
 
@@ -839,7 +848,7 @@ src/
   platform.js              OS detection and executable lookup
   server.js                Express, auth, rate limit, logging, health, pause
   mcp.js                   MCP server factory, instructions, capabilities, tool-mode registration
-  lite.js                  lite surface: baton dispatcher, baton_help catalog/guides, compact grill defs
+  lite.js                  lite surface: baton dispatcher, help catalog/guides, compact grill_ask defs
   cli-runner.js            owner-registered external CLI manifest + direct argv runner
   process.js               shared sanitized env and process-tree kill helpers
   safety.js                path sandbox, secret policy, audit, rate limiter

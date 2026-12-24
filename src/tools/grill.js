@@ -33,6 +33,9 @@ const IS_LITE = config.toolMode === 'lite';
 function liteGrillText(text) {
   if (!IS_LITE) return text;
   return String(text)
+    .replaceAll('grill_submit(session_id, answers)', 'baton({command:"grill_submit",args:{session_id,answers}})')
+    .replaceAll('via grill_submit', 'via baton({command:"grill_submit",args:{session_id,answers}})')
+    .replaceAll('and grill_submit again', 'and baton({command:"grill_submit",args:{session_id,answers}}) again')
     .replaceAll('grill_result without session_id', 'baton({command:"grill_result",args:{}})')
     .replaceAll('grill_result with this session_id', 'baton({command:"grill_result",args:{session_id}})')
     .replaceAll('grill_result with wait_seconds', 'baton({command:"grill_result",args:{session_id,wait_seconds}})')
@@ -460,9 +463,16 @@ const GRILL_UI_URI = 'ui://baton/grill-form';
 
 // Inline MCP Apps form for hosts that render UI in chat (Claude, ChatGPT). It speaks the
 // ext-apps postMessage bridge (plus ChatGPT's window.openai shim when present) and submits
-// answers by calling the grill_submit tool through the host, which wakes the waiting
-// grill_ask call. Clients without UI support just use the text result (form_url fallback).
+// answers through the host (grill_submit tool in full mode, or baton({command:"grill_submit"})
+// in lite mode), which wakes the waiting grill_ask call. Clients without UI support just use
+// the text result (form_url fallback).
 function grillUiHtml() {
+  const submitViaOpenai = IS_LITE
+    ? "await window.openai.callTool('baton', { command: 'grill_submit', args: { session_id: state.session_id, answers: answers } });"
+    : "await window.openai.callTool('grill_submit', { session_id: state.session_id, answers: answers });";
+  const submitViaBridge = IS_LITE
+    ? "await callTool('baton', { command: 'grill_submit', args: { session_id: state.session_id, answers: answers } });"
+    : "await callTool('grill_submit', { session_id: state.session_id, answers: answers });";
   const clientScript = `
 var state = null;
 var pending = {};
@@ -603,9 +613,9 @@ async function onSubmit(ev) {
   if (missing.length) { showError('Belum dijawab: ' + missing.join(', ')); return; }
   try {
     if (window.openai && typeof window.openai.callTool === 'function') {
-      await window.openai.callTool('grill_submit', { session_id: state.session_id, answers: answers });
+      ${submitViaOpenai}
     } else {
-      await callTool('grill_submit', { session_id: state.session_id, answers: answers });
+      ${submitViaBridge}
     }
     showDone();
     // Nudge the conversation so the model continues without the user typing anything:
@@ -652,7 +662,9 @@ export function registerGrillTools(server) {
     GRILL_UI_URI,
     {
       mimeType: 'text/html;profile=mcp-app',
-      description: 'Inline grill form rendered by MCP Apps hosts. Submits answers via the grill_submit tool.',
+      description: IS_LITE
+        ? 'Inline grill form rendered by MCP Apps hosts. Submits answers via baton({command:"grill_submit"}).'
+        : 'Inline grill form rendered by MCP Apps hosts. Submits answers via the grill_submit tool.',
       _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true } },
     },
     async (uri) => ({

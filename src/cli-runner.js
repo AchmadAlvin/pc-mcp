@@ -90,7 +90,7 @@ function validateArgv(entry, rawArgv) {
     throw new Error(`cli:${entry.name}: argv must be an array of strings, e.g. ["--json", "project", "info"].`);
   }
   if (rawArgv.length === 0) {
-    throw new Error(`cli:${entry.name}: argv is required (interactive REPL is disabled). Call baton_help("cli:${entry.name}") for usage.`);
+    throw new Error(`cli:${entry.name}: argv is required (interactive REPL is disabled). Call baton({command:"help", args:{topic:"cli:${entry.name}"}}) for usage.`);
   }
   if (rawArgv.length > 100) {
     throw new Error(`cli:${entry.name}: too many arguments (max 100).`);
