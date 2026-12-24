@@ -387,13 +387,141 @@ cmd_tools() {
   ' "$result"
 }
 
+quick_tunnel_url() {
+  local file url=""
+  for file in "$repo/logs/quick-tunnel.err.log" "$repo/logs/quick-tunnel.out.log" "$repo"/logs/quick-tunnel*.log "$repo"/logs/watchdog-tunnel*.log
+  do
+    [[ -f "$file" ]] || continue
+    url="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$file" 2>/dev/null | tail -n 1 || true)"
+    if [[ -n "$url" ]]
+    then
+      printf '%s' "$url"
+      return 0
+    fi
+  done
+  return 0
+}
+
+is_wsl() {
+  [[ -n "${WSL_DISTRO_NAME:-}" ]] && return 0
+  grep -qi microsoft /proc/version 2>/dev/null
+}
+
+wayland_session() {
+  [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]
+}
+
+clipboard_exec() {
+  if command -v timeout >/dev/null 2>&1
+  then
+    timeout 5 "$@"
+  else
+    "$@"
+  fi
+}
+
+# Copy stdin to the clipboard through one helper. Each helper is optional: Wayland uses
+# wl-copy, X11 uses xclip or xsel, WSL uses clip.exe, macOS pbcopy, Termux its own helper.
+try_clipboard() {
+  local name="$1" text="$2"
+  shift 2
+  command -v "$1" >/dev/null 2>&1 || return 1
+  if printf '%s' "$text" | clipboard_exec "$@" >/dev/null 2>&1
+  then
+    clipboard_tool="$name"
+    return 0
+  fi
+  return 1
+}
+
+copy_to_clipboard() {
+  local text="$1"
+  clipboard_tool=""
+  case "$(uname -s 2>/dev/null || true)" in
+    Darwin)
+      try_clipboard pbcopy "$text" pbcopy && return 0
+      ;;
+  esac
+  if is_wsl
+  then
+    try_clipboard clip.exe "$text" clip.exe && return 0
+  fi
+  if command -v termux-clipboard-set >/dev/null 2>&1
+  then
+    try_clipboard termux-clipboard-set "$text" termux-clipboard-set && return 0
+  fi
+  if wayland_session
+  then
+    try_clipboard wl-copy "$text" wl-copy && return 0
+  fi
+  if [[ -n "${DISPLAY:-}" ]]
+  then
+    try_clipboard xclip "$text" xclip -selection clipboard && return 0
+    try_clipboard xsel "$text" xsel --clipboard --input && return 0
+  fi
+  # Last resort when session variables are incomplete (for example inside tmux/systemd-run).
+  try_clipboard wl-copy "$text" wl-copy && return 0
+  try_clipboard xclip "$text" xclip -selection clipboard && return 0
+  try_clipboard xsel "$text" xsel --clipboard --input && return 0
+  return 1
+}
+
+clipboard_install_hint() {
+  local pkg="xclip" alt="wl-clipboard"
+  if wayland_session
+  then
+    pkg="wl-clipboard"
+    alt="xclip"
+  fi
+  if command -v pacman >/dev/null 2>&1
+  then
+    echo "  Arch: sudo pacman -S --needed $pkg   (atau $alt)"
+  elif command -v apt-get >/dev/null 2>&1
+  then
+    echo "  Debian/Ubuntu: sudo apt install $pkg   (atau $alt)"
+  elif command -v dnf >/dev/null 2>&1
+  then
+    echo "  Fedora: sudo dnf install $pkg   (atau $alt)"
+  elif command -v zypper >/dev/null 2>&1
+  then
+    echo "  openSUSE: sudo zypper install $pkg   (atau $alt)"
+  elif command -v apk >/dev/null 2>&1
+  then
+    echo "  Alpine: sudo apk add $pkg   (atau $alt)"
+  else
+    echo "  Install wl-clipboard (Wayland) atau xclip/xsel (X11) lewat package manager kamu."
+  fi
+}
+
 cmd_connect() {
   assert_configured
-  local copy="${1:-}"
+  local copy=0 arg arg_l
+  for arg in "$@"
+  do
+    arg_l="$(printf '%s' "$arg" | tr '[:upper:]' '[:lower:]')"
+    case "$arg_l" in
+      -copy|--copy|-c|copy|--clipboard) copy=1 ;;
+      -h|--help|help)
+        echo "Pakai: baton connect [-Copy|--copy]"
+        return 0
+        ;;
+      *)
+        echo "Argumen tidak dikenal: $arg (pakai -Copy atau --copy)" >&2
+        exit 2
+        ;;
+    esac
+  done
   local public_url=""
   if [[ -n "$public_host" ]]
   then
     public_url="https://${public_host}/t/${token}/mcp"
+  else
+    local quick_url
+    quick_url="$(quick_tunnel_url || true)"
+    if [[ -n "$quick_url" ]]
+    then
+      public_url="${quick_url}/t/${token}/mcp"
+    fi
   fi
 
   echo "== Connector Baton =="
@@ -403,8 +531,13 @@ cmd_connect() {
   then
     echo "Tempel ini sebagai custom connector / MCP server URL:"
     echo "$public_url"
+    if [[ -z "$public_host" ]]
+    then
+      echo "(URL quick tunnel dari logs/quick-tunnel*.log; berubah tiap tunnel restart.)"
+    fi
   else
-    echo "Belum ada URL publik (PUBLIC_HOST kosong)."
+    echo "Belum ada URL publik (PUBLIC_HOST kosong dan quick tunnel belum jalan)."
+    echo "Nyalakan dulu: baton (atau scripts/run-all.sh), lalu cek lagi: baton connect"
   fi
   echo
   echo "Lokal (hanya dari PC ini): http://127.0.0.1:${port}/t/${token}/mcp"
@@ -421,18 +554,19 @@ cmd_connect() {
     echo "Baton belum jalan. Nyalakan dulu: baton"
   fi
 
-  if [[ -n "$public_url" && ( "$copy" == "--copy" || "$copy" == "-Copy" || "$copy" == "-copy" ) ]]
+  if [[ "$copy" -eq 1 ]]
   then
-    if command -v wl-copy >/dev/null 2>&1
+    if [[ -z "$public_url" ]]
     then
-      printf '%s' "$public_url" | wl-copy
-      echo "URL publik disalin ke clipboard."
-    elif command -v xclip >/dev/null 2>&1
+      echo "URL publik belum tersedia, jadi tidak ada yang disalin ke clipboard." >&2
+      exit 1
+    elif copy_to_clipboard "$public_url"
     then
-      printf '%s' "$public_url" | xclip -selection clipboard
-      echo "URL publik disalin ke clipboard."
+      echo "URL publik disalin ke clipboard (${clipboard_tool})."
     else
-      echo "Clipboard tool tidak tersedia (wl-copy/xclip)."
+      echo "Gagal menyalin URL publik: clipboard helper tidak tersedia atau gagal." >&2
+      clipboard_install_hint
+      exit 1
     fi
   fi
   echo
@@ -536,8 +670,8 @@ Baton - perintah terminal (Linux)
 
   baton                      nyalakan server + tunnel (background via systemd)
   baton health               cek lokal, publik, service, proses, jumlah tools
-  baton connect              cetak URL connector publik/lokal
-  baton connect --copy       cetak + salin URL publik ke clipboard
+  baton connect              cetak URL connector publik/lokal (named tunnel atau quick tunnel)
+  baton connect -Copy        cetak + salin URL publik ke clipboard (--copy juga bisa)
   baton stop                 pause sementara (server menjawab 503)
   baton stop hard            hentikan proses (autostart tetap)
   baton resume               lepas pause
@@ -563,7 +697,6 @@ cmd="${0##*/}"
 if [[ "$cmd" == baton_* ]]
 then
   action="${cmd#baton_}"
-  shift || true
 else
   action="${1:-start}"
   if [[ $# -gt 0 ]]

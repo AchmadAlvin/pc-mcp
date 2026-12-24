@@ -95,12 +95,15 @@ On Arch Linux:
 
 ```bash
 sudo pacman -S nodejs npm cloudflared ripgrep poppler xdg-utils
+# optional: clipboard for `baton connect -Copy` (Wayland uses wl-clipboard, X11 uses xclip/xsel)
+sudo pacman -S wl-clipboard xclip
 # optional browser / screen capture / OCR
 sudo pacman -S chromium imagemagick grim tesseract tesseract-data-eng
 ```
 
 On Debian/Ubuntu the equivalents are `nodejs npm cloudflared ripgrep poppler-utils xdg-utils`,
-plus optional `chromium imagemagick grim tesseract-ocr ffmpeg` (`scrot` for X11).
+optional `wl-clipboard xclip`, plus `chromium imagemagick grim tesseract-ocr ffmpeg` (`scrot`
+for X11).
 
 ---
 
@@ -129,18 +132,37 @@ npm install
 # Write .env with a random token, sandbox folder, mode and port.
 scripts/setup.sh --root ~/Projects --mode standard --port 8787
 
+# Optional: install terminal commands on PATH (baton, baton_connect, baton_health, ...).
+scripts/install-terminal-commands.sh
+
 # Start the server + Cloudflare quick tunnel (Ctrl+C stops both).
 scripts/run-all.sh
+```
+
+In another terminal, print the connector URL or copy it straight to the clipboard:
+
+```bash
+baton connect            # named tunnel URL, or the quick tunnel URL found in logs/quick-tunnel*.log
+baton connect -Copy      # -Copy / --copy / -c also copies the public URL to the clipboard
+scripts/show-endpoints.sh   # alternative without installing the baton commands
 ```
 
 `scripts/run-all.sh` needs `cloudflared` for the public URL. Without it, it still runs the
 server locally and prints the local connector URL. `scripts/show-endpoints.sh` prints the
 local/public URLs and current health.
 
-> Linux note: the `baton_*` terminal commands, Windows Scheduled Task helpers, autostart,
-> watchdog, and safe-update/rollback PowerShell scripts are still Windows-only. On Linux use
-> `scripts/setup.sh`, `scripts/run-all.sh`, `scripts/show-endpoints.sh`, and your init system
-> (for example a systemd user unit) if you want Baton running in the background.
+`baton connect -Copy` on Linux/macOS uses `wl-copy` on Wayland, `xclip` or `xsel` on X11,
+`clip.exe` on WSL, `termux-clipboard-set` on Termux, and `pbcopy` on macOS. If no helper is
+installed it exits nonzero with a package hint for your distro (on Arch:
+`sudo pacman -S --needed wl-clipboard` for Wayland or `xclip` for X11). For a quick tunnel it
+reads the newest `https://*.trycloudflare.com` URL from `logs/quick-tunnel*.log`; a fixed
+`PUBLIC_HOST` in `.env` always takes precedence.
+
+> Linux note: `scripts/install-terminal-commands.sh` installs the Linux/macOS terminal commands
+> (`baton`, `baton_connect`, `baton_health`, `baton_rasah_takon`, ...). Windows Scheduled Task
+> helpers, the hidden watchdog, and PowerShell update/rollback scripts are still Windows-only.
+> On Linux use `scripts/setup.sh`, `scripts/run-all.sh`, `scripts/show-endpoints.sh`, and your
+> init system (for example a systemd user unit) if you want Baton running in the background.
 
 Close that terminal, open a new one (so the new commands are on PATH), then:
 
@@ -190,7 +212,7 @@ Reopen the terminal, then (every command works both as `baton <perintah>` and
 | `baton help` (`baton_help`) | Short step-by-step tutorial: prerequisites, setup, syntax list, daily use |
 | `baton setup` (`baton_setup`) | Guided, hands-on setup: prerequisites check, step-by-step `.env` prompts, npm, PATH, tunnel, try start + health |
 | `baton end` (`baton_end`) | Stop everything and disable autostart (`-KeepAutostart` keeps the logon start) |
-| `baton connect` (`baton_connect`) | Print the MCP connector URL(s) to paste into your AI (`-Copy` copies the public one) |
+| `baton connect` (`baton_connect`) | Print the MCP connector URL(s) to paste into your AI (`-Copy` / `--copy` copies the public one; Linux/macOS supports quick tunnel URLs and Wayland/X11/WSL/macOS clipboards) |
 | `baton health` (`baton_health`) | Health check: local, public, autostart, processes, tool count |
 | `baton refresh` (`baton_refresh`) | Restart the server process |
 | `baton autostart` (`baton_autostart`) | Opt in to starting at every Windows logon (hidden tasks + watchdog); `baton autostart off` / `-Off` disables |
@@ -902,6 +924,8 @@ scripts/
   smoke-remote-browser.js  pairing, local-only guards and remote_browser_* tests
   smoke-v05.js             modes, handoff board, image result tests
   smoke-lite.js            lite tool surface, dispatcher, CLI bridge, grill, rasah-takon tests
+  smoke-linux-connect.sh   Linux/macOS `baton connect -Copy` quick tunnel + clipboard checks
+  baton-cli.sh             Linux/macOS terminal commands (`baton`, `baton_connect`, ...)
   baton-cli.js             owner-side CLI bridge manager (`baton cli ...`)
   browser-fixture.html     deterministic test page
 workspace/                 default sandbox root

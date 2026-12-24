@@ -68,5 +68,8 @@ jobs:
       - name: Shell syntax
         run: for file in scripts/*.sh; do bash -n "$file"; done
 
+      - name: Linux connect -Copy tests
+        run: bash scripts/smoke-linux-connect.sh
+
       - name: Smoke tests (modes, handoff, images, single token)
         run: npm run test:v05
