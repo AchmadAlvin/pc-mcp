@@ -12,6 +12,16 @@ All notable changes to PC MCP are documented here.
 
 ### Added
 
+- **Linux/macOS `baton connect -Copy`:** works with quick tunnels (reads the newest
+  `https://*.trycloudflare.com` URL from `logs/quick-tunnel*.log` when `PUBLIC_HOST` is empty;
+  `PUBLIC_HOST` still wins), accepts `-Copy`, `--copy`, `-c` and `copy` in any case, and tries
+  clipboard helpers in order: `pbcopy` (macOS), `clip.exe` (WSL), `termux-clipboard-set`,
+  `wl-copy` (Wayland), `xclip`/`xsel` (X11), with a 5s timeout, failing helpers skipped, and a
+  last-resort attempt when session variables are incomplete. If no helper works it exits
+  nonzero and prints distro-specific install hints (Arch: `sudo pacman -S --needed wl-clipboard`
+  or `xclip`). New `scripts/smoke-linux-connect.sh` regression test (also run in Linux CI) covers
+  quick tunnel URL resolution, `-Copy`/`--copy`/`-copy`, `baton_connect -Copy`, helper fallbacks,
+  `PUBLIC_HOST` precedence and missing-helper hints.
 - **`baton rasah takon` / `baton takon` launcher preference:** `baton rasah takon` sets a
   persisted no-ask mode so the MCP instructions tell the AI to never ask whether/how to use
   or start Baton - it just uses the available tools and reports results. `baton takon` removes
