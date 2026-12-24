@@ -20,6 +20,7 @@ if /I "%SUB%"=="status" goto status
 if /I "%SUB%"=="logs" goto logs
 if /I "%SUB%"=="tools" goto tools
 if /I "%SUB%"=="grill" goto grill
+if /I "%SUB%"=="cli" goto cli
 if /I "%SUB%"=="update" goto update
 if /I "%SUB%"=="rollback" goto rollback
 if /I "%SUB%"=="autostart" goto autostart
@@ -93,6 +94,10 @@ exit /b %ERRORLEVEL%
 
 :grill
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\baton-grill.ps1" %2 %3 %4 %5 %6 %7 %8 %9
+exit /b %ERRORLEVEL%
+
+:cli
+node "%~dp0..\scripts\baton-cli.js" %2 %3 %4 %5 %6 %7 %8 %9
 exit /b %ERRORLEVEL%
 
 :update

@@ -58,58 +58,51 @@ console.log('initialize ok:', JSON.stringify(init.result.serverInfo));
 const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
 const names = list.result.tools.map((tool) => tool.name).sort();
 console.log('tools:', names.join(', '));
-assert(names.includes('ping'), 'ping tool missing');
-assert(names.includes('fs_read'), 'fs_read tool missing');
+const lite = names.includes('baton') && !names.includes('fs_read');
+if (lite) {
+  assert(names.includes('baton_help'), 'baton_help tool missing');
+  const capsResp = await rpc({
+    jsonrpc: '2.0',
+    id: 20,
+    method: 'tools/call',
+    params: { name: 'baton', arguments: { command: 'capabilities', args: {} } },
+  });
+  const caps = JSON.parse(capsResp.result.content[0].text);
+  assert(caps.commands?.includes('ping'), 'ping command missing');
+  assert(caps.commands?.includes('fs_read'), 'fs_read command missing');
+  console.log('tool mode:', caps.tool_mode);
+} else {
+  assert(names.includes('ping'), 'ping tool missing');
+  assert(names.includes('fs_read'), 'fs_read tool missing');
+}
 
-const ping = await rpc({
-  jsonrpc: '2.0',
-  id: 3,
-  method: 'tools/call',
-  params: { name: 'ping', arguments: {} },
-});
+let nextId = 3;
+async function callTool(name, args) {
+  const params = lite
+    ? { name: 'baton', arguments: { command: name, args } }
+    : { name, arguments: args };
+  return rpc({ jsonrpc: '2.0', id: nextId++, method: 'tools/call', params });
+}
+
+const ping = await callTool('ping', {});
 console.log('ping:', ping.result.content[0].text);
 
-const listing = await rpc({
-  jsonrpc: '2.0',
-  id: 4,
-  method: 'tools/call',
-  params: { name: 'fs_list', arguments: { path: '.' } },
-});
+const listing = await callTool('fs_list', { path: '.' });
 console.log('fs_list:', listing.result.content[0].text);
 
 fs.writeFileSync(path.join(process.env.MCP_ROOT, 'smoke-test.txt'), 'hello from smoke test\nsecond line\n', 'utf8');
 
-const read = await rpc({
-  jsonrpc: '2.0',
-  id: 5,
-  method: 'tools/call',
-  params: { name: 'fs_read', arguments: { path: 'smoke-test.txt' } },
-});
+const read = await callTool('fs_read', { path: 'smoke-test.txt' });
 console.log('fs_read:', read.result.content[0].text);
 
-const search = await rpc({
-  jsonrpc: '2.0',
-  id: 6,
-  method: 'tools/call',
-  params: { name: 'fs_search', arguments: { pattern: 'smoke test' } },
-});
+const search = await callTool('fs_search', { pattern: 'smoke test' });
 console.log('fs_search:', search.result.content[0].text);
 
-const escaped = await rpc({
-  jsonrpc: '2.0',
-  id: 7,
-  method: 'tools/call',
-  params: { name: 'fs_read', arguments: { path: '../.env' } },
-});
+const escaped = await callTool('fs_read', { path: '../.env' });
 assert(escaped.result.isError === true, 'path escape was not blocked');
 console.log('escape blocked:', escaped.result.content[0].text);
 
-const secret = await rpc({
-  jsonrpc: '2.0',
-  id: 8,
-  method: 'tools/call',
-  params: { name: 'fs_read', arguments: { path: '.env' } },
-});
+const secret = await callTool('fs_read', { path: '.env' });
 assert(secret.result.isError === true, 'secret policy did not block .env');
 console.log('secret policy blocked .env');
 

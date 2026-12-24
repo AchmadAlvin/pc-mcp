@@ -19,3 +19,19 @@ try {
 
 Write-Host "== Tools Baton ($($names.Count)) ==" -ForegroundColor Cyan
 $names | ForEach-Object { Write-Host " - $_" }
+
+if ($names -contains 'baton') {
+  try {
+    $helpBody = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"baton_help","arguments":{}}}'
+    $helpResp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/t/$token/mcp" `
+      -ContentType 'application/json' -Headers @{ Accept = 'application/json, text/event-stream' } -Body $helpBody -TimeoutSec 10
+    $catalog = @($helpResp.result.content | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join "`n"
+    if ($catalog) {
+      Write-Host ''
+      Write-Host '== Katalog perintah (mode lite) ==' -ForegroundColor Cyan
+      Write-Host $catalog
+    }
+  } catch {
+    Write-Host '(Katalog perintah lite tidak bisa dibaca.)' -ForegroundColor DarkGray
+  }
+}

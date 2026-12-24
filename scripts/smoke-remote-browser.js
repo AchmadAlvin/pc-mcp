@@ -43,6 +43,7 @@ function startServer() {
       MCP_BROWSER_HEADLESS: '1',
       MCP_GRILL_OPEN_LOCAL: '0',
       MCP_LOGIN_OPEN_LOCAL: '0',
+      MCP_TOOL_MODE: 'full',
       MCP_ENABLE_WRITE: '',
       MCP_ENABLE_SHELL: '',
       MCP_ENABLE_BROWSER: '1',

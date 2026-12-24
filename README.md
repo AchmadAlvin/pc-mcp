@@ -43,6 +43,27 @@ Cloudflare edge ──► Cloudflare Tunnel ──► 127.0.0.1:8787 (Node)
 The server also exposes a `capabilities` tool. The included instructions tell the model to use
 it instead of guessing, and to quote real paths, exit codes and hashes when claiming success.
 
+### Baton Lite (default tool surface)
+
+By default the MCP `tools/list` exposes only **4 small tools** instead of 45, cutting the
+fixed payload from ~12.8k tokens to ~1.3k tokens:
+
+| Visible tool | Purpose |
+| --- | --- |
+| `baton` | Run any command: `baton({command:"fs_read", args:{path:"README.md"}})`, `remote_browser_snapshot`, `shell_run`, `cli:<name>`, ... |
+| `baton_help` | On-demand catalog, group guide or exact JSON args for one command/CLI `baton_help("remote_browser_snapshot")` |
+| `grill_ask` | Structured questions to the human (kept visible so inline MCP Apps `_meta.ui` still works) |
+| `grill_submit` | Submit grill answers from the inline form or host-native UI |
+
+Every other capability (remote browser, automation browser, files, git, project handoff,
+shell, screen, `capabilities`, `ping`, `grill_result`) is still registered and works exactly
+the same through `baton({command, args})`; only the upfront schema list is hidden, and
+`baton_help` prints the exact schema when the model asks. Same handlers, validation, sandbox
+and audit log as before. Optional profile gating is unchanged: in `restricted` mode only
+`baton` + `baton_help` are visible and write/shell/browser commands are not registered at all.
+Set `MCP_TOOL_MODE=full` in `.env` to bring back the legacy one-tool-per-capability list (for
+example if a client cannot call the dispatcher properly).
+
 ---
 
 ## Requirements
@@ -178,8 +199,9 @@ Reopen the terminal, then (every command works both as `baton <perintah>` and
 | `baton stop` (`baton_stop`) | Pause the server (answers 503); `baton stop hard` / `-Hard` stops it fully |
 | `baton resume` (`baton_resume`) | Clear the pause switch without restarting |
 | `baton status` / `baton logs` | Detailed status (tunnel/DNS, log tails) / log tails |
-| `baton tools` (`baton_tools`) | List the currently registered MCP tools |
+| `baton tools` (`baton_tools`) | List the currently registered MCP tools (and the lite command catalog) |
 | `baton grill` (`baton_grill`) | List grill sessions (`-ClearExpired` removes expired ones) |
+| `baton cli` (`baton_cli`) | Owner-only external CLI bridge: `list`, `add`, `register`, `remove`, `doctor` |
 | `baton update` / `baton rollback` | Safe update check/apply and rollback wrappers |
 
 Unconfigured installs never fail silently: commands that need `.env` print what is missing and
@@ -218,6 +240,19 @@ A single `MCP_ENABLE_*` / `MCP_ALLOW_*` switch in `.env` overrides the preset fo
 (the mode is then reported as `standard+custom`). Change the mode by editing `.env` and restarting.
 `shell_run` is never confined to the sandbox, so `standard` is about how much you trust the AI,
 not about isolation.
+
+### Tool mode (`MCP_TOOL_MODE`)
+
+Independent of the access mode, `MCP_TOOL_MODE` decides how capabilities are shown to the model:
+
+- `lite` (default) — `tools/list` has `baton`, `baton_help`, plus `grill_ask` / `grill_submit`
+  when write is enabled. All other enabled capabilities are commands of `baton`; the model
+  calls `baton_help()` first and gets exact args on demand. `capabilities` (through `baton`)
+  reports `tool_mode: "lite"`, visible `tools` and all enabled `commands`.
+- `full` — the legacy list with one MCP tool per capability (45 tools in unrestricted mode).
+
+Changing `.env` requires a server restart (`baton refresh`), and the connector tool list only
+refreshes on the client side after reconnecting / starting a new chat.
 
 ## Handoff board (relay between AI clients)
 
@@ -513,6 +548,9 @@ Copy `.env.example` to `.env`, or let `scripts/setup.sh` (Linux/macOS) or `scrip
 | `MCP_ROOT` | `./workspace` | Folder that `fs_*` tools may touch. |
 | `MCP_LOG_DIR` | `./logs` | Where audit, HTTP log and `fs_edit` backups are written. |
 | `MCP_MODE` | `restricted` | `restricted`, `standard` or `unrestricted`. See [Modes](#modes). |
+| `MCP_TOOL_MODE` | `lite` | `lite` (4 visible tools + `baton` dispatcher) or `full` (legacy one tool per capability). |
+| `MCP_CLI_REGISTRY` | `./cli-registry.json` | Local manifest of owner-registered external CLIs (git-ignored). |
+| `MCP_CLI_ENVS_DIR` | `./cli-envs` | Isolated virtualenvs for `baton cli add` (git-ignored). |
 | `MCP_ENABLE_WRITE` | by mode | Override: write/edit/delete tools (`1`/`0`). |
 | `MCP_ENABLE_SHELL` | by mode | Override: `shell_run`. **Not sandboxed.** |
 | `MCP_ENABLE_BROWSER` | by mode | Override: browser automation and the `remote_browser_*` extension tools. |
@@ -539,6 +577,12 @@ Start safe: leave `MCP_MODE=restricted` and move up only when you trust the AI.
 ---
 
 ## Tools
+
+In the default **lite** tool mode every name below is a command of the `baton` tool:
+`baton({command:"fs_read", args:{path:"notes.txt"}})`. Call `baton_help()` for the grouped
+catalog, `baton_help("<group>")` for a guide (for example `remote_browser`, `grill`, `fs`) and
+`baton_help("<command>")` for the exact input schema. `grill_ask` and `grill_submit` are also
+visible tools. With `MCP_TOOL_MODE=full` each name is an individual MCP tool again.
 
 ### Read-only
 
@@ -634,6 +678,42 @@ forwards `/extension`.
 
 ---
 
+## External CLIs (CLI bridge)
+
+Baton can expose owner-approved external command-line apps (for example CLI-Anything packages
+or a local tool) to the remote MCP agent without giving the agent package-install rights or an
+interactive shell. This is a local manifest + allowlist, not a package installer for the model:
+
+```powershell
+# Owner terminal only. Creates an isolated virtualenv in cli-envs\<name>, pip-installs the
+# package (default pip name: cli-anything-<name>) and saves its --help output for baton_help.
+baton cli add gimp [--package <pip-pkg>] [--version <ver>] [--entry <exe-name>] [--allowed a,b,c]
+
+# Or register an executable/script that is already installed locally.
+baton cli register mytool --exe "C:\Tools\mytool.exe" [--args-prefix '["--json"]'] [--allowed list,info]
+
+baton cli list [--json]      # show registered aliases and allowed subcommands
+baton cli doctor             # verify each registered executable still exists
+baton cli remove gimp [--purge]   # remove alias; --purge also deletes its venv
+```
+
+The agent runs a registered alias as a normal command:
+
+```json
+{ "command": "cli:gimp", "args": { "argv": ["--json", "project", "info"] } }
+```
+
+`baton_help("cli")` lists installed aliases and `baton_help("cli:<name>")` returns the saved
+help text. The runner spawns the manifest executable directly (no shell interpreter, so shell
+metacharacters in `argv` are inert), confines `cwd` to the sandbox, strips `*TOKEN*`/secret
+environment variables, enforces a timeout and caps output. `argv` is required (empty argv and
+interactive REPLs are rejected). If `allowed_subcommands` is set, the first non-flag argument
+must be in it (or `--help`/`-h`/`--version`). CLI commands are disabled whenever shell access
+is disabled, and the manifest/venvs (`cli-registry.json`, `cli-envs/`) are git-ignored and
+never editable through MCP tools.
+
+---
+
 ## PDFs and OCR
 
 The Gemini connector forwards text blocks only. Images are not sent to the model, so PC MCP
@@ -703,11 +783,17 @@ With the server running locally:
 
 ```powershell
 npm run test:client    # initialize, tools/list, read, search, path/secret guards
-npm run test:rw        # CRUD, fs_edit, code_search, git, shell (50 checks)
-npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28 checks)
-npm run test:remote-browser   # pairing, local-only guards, real-browser tools via a mock extension (54 checks)
-npm run test:v05       # modes, handoff board, image results
+npm run test:rw        # CRUD, fs_edit, code_search, git, shell (50 checks; works in lite or full)
+npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28 checks; lite or full)
+npm run test:lite      # self-contained: 4-tool surface, help, dispatcher, CLI bridge, grill, image passthrough
+npm run test:v05       # self-contained: modes, handoff board, image results (MCP_TOOL_MODE=full)
+npm run test:takon     # self-contained: ask/rasah-takon launcher and live instruction flip
+npm run test:remote-browser   # self-contained: pairing, local-only guards, real-browser tools (mock extension)
 ```
+
+`test:lite`, `test:v05`, `test:takon` and `test:remote-browser` spawn their own temporary
+server(s) and do not need Baton running. `test:client`, `test:rw` and `test:browser` use the
+local server from `.env`; the scripts detect lite mode and route calls through `baton`.
 
 To test through the public URL:
 
@@ -752,7 +838,10 @@ src/
   config.js                env, sandbox root, limits, feature flags
   platform.js              OS detection and executable lookup
   server.js                Express, auth, rate limit, logging, health, pause
-  mcp.js                   MCP server factory, instructions, capabilities
+  mcp.js                   MCP server factory, instructions, capabilities, tool-mode registration
+  lite.js                  lite surface: baton dispatcher, baton_help catalog/guides, compact grill defs
+  cli-runner.js            owner-registered external CLI manifest + direct argv runner
+  process.js               shared sanitized env and process-tree kill helpers
   safety.js                path sandbox, secret policy, audit, rate limiter
   result.js                output cap and error formatting
   tools/fs.js              list/stat/read/search/recent
@@ -803,9 +892,13 @@ scripts/
   smoke-browser.js         browser automation tests
   smoke-remote-browser.js  pairing, local-only guards and remote_browser_* tests
   smoke-v05.js             modes, handoff board, image result tests
+  smoke-lite.js            lite tool surface, dispatcher, CLI bridge, grill, rasah-takon tests
+  baton-cli.js             owner-side CLI bridge manager (`baton cli ...`)
   browser-fixture.html     deterministic test page
 workspace/                 default sandbox root
 logs/                      audit, HTTP log, backups, process logs
+cli-registry.json          local external CLI manifest (git-ignored)
+cli-envs/                  isolated venvs for `baton cli add` (git-ignored)
 ```
 
 ---

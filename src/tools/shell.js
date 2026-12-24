@@ -1,10 +1,11 @@
-import { spawn, execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { isWindows, findExecutable } from '../platform.js';
 import { resolveInside, toRelative, SecurityError } from '../safety.js';
 import { json, tool } from '../result.js';
+import { sanitizedEnv, killTree } from '../process.js';
 
 const MAX_OUTPUT_CHARS = 512 * 1024;
 
@@ -50,15 +51,6 @@ function checkCommand(command) {
   }
 }
 
-function sanitizedEnv() {
-  const env = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (/TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL/i.test(key)) continue;
-    env[key] = value;
-  }
-  return env;
-}
-
 function shellInvocation(command) {
   if (isWindows) {
     return {
@@ -69,30 +61,6 @@ function shellInvocation(command) {
   const bash = findExecutable(['bash']);
   if (bash) return { file: bash, args: ['-c', command] };
   return { file: findExecutable(['sh']) || '/bin/sh', args: ['-c', command] };
-}
-
-function killTree(pid) {
-  if (!isWindows) {
-    // The child is spawned detached, so -pid addresses its whole process group.
-    const signalGroup = (signal) => {
-      try {
-        process.kill(-pid, signal);
-      } catch {
-        try {
-          process.kill(pid, signal);
-        } catch {
-          // already gone
-        }
-      }
-    };
-    signalGroup('SIGTERM');
-    const force = setTimeout(() => signalGroup('SIGKILL'), 1500);
-    force.unref?.();
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
-  });
 }
 
 export function registerShellTools(server) {

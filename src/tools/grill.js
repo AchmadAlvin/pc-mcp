@@ -26,6 +26,26 @@ const execFileAsync = promisify(execFile);
 const sessionDir = () => path.join(config.logDir, 'grill-sessions');
 const sessionFile = (id) => path.join(sessionDir(), `${id}.json`);
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+const IS_LITE = config.toolMode === 'lite';
+
+// In lite mode grill_result is a baton command (not a visible MCP tool), so every instruction
+// that tells the model to fetch answers has to name the baton call instead.
+function liteGrillText(text) {
+  if (!IS_LITE) return text;
+  return String(text)
+    .replaceAll('grill_result without session_id', 'baton({command:"grill_result",args:{}})')
+    .replaceAll('grill_result with this session_id', 'baton({command:"grill_result",args:{session_id}})')
+    .replaceAll('grill_result with wait_seconds', 'baton({command:"grill_result",args:{session_id,wait_seconds}})')
+    .replaceAll('grill_result(session_id)', 'baton({command:"grill_result",args:{session_id}})');
+}
+
+function localizeGrillPayload(payload) {
+  if (!IS_LITE) return payload;
+  for (const key of ['instruction', 'next_action', 'native_instruction']) {
+    if (typeof payload[key] === 'string') payload[key] = liteGrillText(payload[key]);
+  }
+  return payload;
+}
 
 // Form pages carry an opaque token, so the server must map that token back to a session id.
 // Reading every session file for every page view gets slow once sessions accumulate (and the
@@ -412,7 +432,7 @@ function resultPayload(session, { openedLocalBrowser = false, surface = 'auto' }
           'If they reply before submitting, call grill_result with wait_seconds to wait for their submission. ' +
           'If this call was cut off on your side, grill_result without session_id fetches the latest session.';
   }
-  return payload;
+  return localizeGrillPayload(payload);
 }
 
 async function waitAndLoad(session, waitSeconds, signal) {
@@ -591,7 +611,7 @@ async function onSubmit(ev) {
     // Nudge the conversation so the model continues without the user typing anything:
     // ChatGPT triggers a new turn from sendFollowUpMessage; other hosts accept a ui/message.
     try {
-      var note = 'Jawaban grill sudah saya kirim. Panggil grill_result(session_id="' + state.session_id + '") untuk mengambilnya.';
+      var note = ${JSON.stringify(IS_LITE ? 'Jawaban grill sudah saya kirim. Panggil baton({command:"grill_result",args:{session_id:"' : 'Jawaban grill sudah saya kirim. Panggil grill_result(session_id="')} + state.session_id + ${JSON.stringify(IS_LITE ? '"}}) untuk mengambilnya.' : '") untuk mengambilnya.')};
       if (window.openai && typeof window.openai.sendFollowUpMessage === 'function') {
         await window.openai.sendFollowUpMessage({ role: 'user', content: [{ type: 'text', text: note }] });
       } else {
@@ -706,11 +726,12 @@ export function registerGrillTools(server) {
     'grill_submit',
     {
       title: 'Submit grill answers (inline UI)',
-      description:
-        'Store the human answers for a grill session created by grill_ask. The inline MCP Apps form calls this through the host when the human submits in chat; it wakes the waiting grill_ask call, which then returns the answers to the model. Also call this to forward answers the user gave through your host native asking UI (e.g. tapped options from ask_user_input_v0, or ChatGPT native components), mapping them by the original question ids from grill_ask. answers maps question id to a string, string array (multi), or number (scale).',
+      description: IS_LITE
+        ? 'Submit answers for a grill_ask session (used by the inline MCP Apps form or to forward host-native answers). session_id + answers {question_id: value}.'
+        : 'Store the human answers for a grill session created by grill_ask. The inline MCP Apps form calls this through the host when the human submits in chat; it wakes the waiting grill_ask call, which then returns the answers to the model. Also call this to forward answers the user gave through your host native asking UI (e.g. tapped options from ask_user_input_v0, or ChatGPT native components), mapping them by the original question ids from grill_ask. answers maps question id to a string, string array (multi), or number (scale).',
       inputSchema: {
-        session_id: z.string().min(1).max(80).describe('The session_id returned by grill_ask.'),
-        answers: z.looseObject({}).describe('Question id -> answer value (string, number, or string array).'),
+        session_id: z.string().min(1).max(80).describe(IS_LITE ? 'Session id from grill_ask.' : 'The session_id returned by grill_ask.'),
+        answers: z.looseObject({}).describe(IS_LITE ? 'Question id -> answer value.' : 'Question id -> answer value (string, number, or string array).'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
