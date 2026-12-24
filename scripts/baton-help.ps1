@@ -61,8 +61,13 @@ DAFTAR PERINTAH / SINTAKS
     baton resume             lepas pause tanpa restart
     baton status             status detail (tunnel, DNS, log terakhir)
     baton logs               potongan log server / tunnel / watchdog
-    baton tools              daftar tool MCP yang terdaftar
+    baton tools              daftar tool MCP yang terdaftar (+ katalog perintah lite)
     baton grill              daftar sesi grill (tambah -ClearExpired untuk hapus)
+    baton cli list           daftar aplikasi CLI eksternal yang terdaftar (khusus pemilik)
+    baton cli add <nama>     pasang CLI eksternal ke venv terisolasi (mis. baton cli add gimp)
+    baton cli register <nama> --exe <path>   daftarkan aplikasi CLI yang sudah ada
+    baton cli remove <nama> [--purge]        hapus alias CLI (--purge hapus venv)
+    baton cli doctor         cek apakah executable CLI terdaftar masih ada
     baton update             cek update (tidak mengubah apa pun)
     baton update -Apply      pasang update + test + restart, rollback bila gagal
     baton rollback           kembali ke versi terakhir yang baik
@@ -75,6 +80,14 @@ TAKON (apakah AI boleh bertanya dulu)
     baton takon            kembali ke default: AI bertanya dulu
   Status sekarang: __TAKON_STATE__
   Berlaku untuk chat BARU: instruksi MCP dibaca saat chat dimulai.
+
+MODE TOOL RINGKAS (LITE - default)
+  MCP tools/list hanya menampilkan 4 tool kecil: baton, baton_help, grill_ask, grill_submit.
+  Semua kemampuan lain (remote browser, browser, file, git, shell, dll.) tetap tersedia
+  sebagai perintah di dalam baton({command:"<nama>", args:{...}}); AI memanggil baton_help()
+  dulu untuk melihat daftar perintah dan skema argumennya. Di mode restricted hanya baton
+  dan baton_help yang tampil. Untuk kembali ke daftar 45 tool lama, set MCP_TOOL_MODE=full
+  di .env lalu jalankan: baton refresh.
 
 GRILL (tanya jawab terstruktur)
   Claude / ChatGPT : memakai pilihan interaktif bawaan mereka

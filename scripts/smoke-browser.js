@@ -13,6 +13,8 @@ const fixtureDir = path.join(process.env.MCP_ROOT, '.browser-test');
 const fixturePath = path.join(fixtureDir, 'fixture.html');
 
 let id = 0;
+let lite = false;
+const visible = new Set();
 async function rpc(method, params) {
   const response = await fetch(url, {
     method: 'POST',
@@ -28,7 +30,8 @@ async function rpc(method, params) {
 }
 
 async function call(name, args) {
-  const response = await rpc('tools/call', { name, arguments: args });
+  const direct = !lite || visible.has(name);
+  const response = await rpc('tools/call', direct ? { name, arguments: args } : { name: 'baton', arguments: { command: name, args } });
   if (response.error) return { ok: false, text: `RPC error: ${response.error.message}` };
   const text = response.result?.content?.[0]?.text ?? '';
   return { ok: !response.result?.isError, text };
@@ -62,6 +65,14 @@ await rpc('initialize', {
 
 const list = await rpc('tools/list', {});
 const names = list.result.tools.map((tool) => tool.name);
+for (const name of names) visible.add(name);
+lite = visible.has('baton') && !visible.has('browser_open');
+let commands = new Set(names);
+if (lite) {
+  const capsResp = await rpc('tools/call', { name: 'baton', arguments: { command: 'capabilities', args: {} } });
+  const caps = parse(capsResp.result?.content?.[0]?.text ?? '');
+  commands = new Set(caps?.commands ?? []);
+}
 for (const tool of [
   'browser_open',
   'browser_snapshot',
@@ -72,7 +83,11 @@ for (const tool of [
   'browser_eval',
   'browser_close',
 ]) {
-  check(`tool registered: ${tool}`, names.includes(tool), names.join(','));
+  check(
+    `${lite ? 'command available' : 'tool registered'}: ${tool}`,
+    visible.has(tool) || commands.has(tool),
+    `${names.join(',')} | ${[...commands].join(',')}`,
+  );
 }
 
 await call('fs_delete', { path: '.browser-test', recursive: true, confirm: true });

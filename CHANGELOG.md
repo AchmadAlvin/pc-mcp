@@ -4,6 +4,12 @@ All notable changes to PC MCP are documented here.
 
 ## Unreleased
 
+### Changed
+
+- Default MCP tool surface is now Baton Lite (see below). The legacy 45-tool list remains
+  available with `MCP_TOOL_MODE=full`; reconnect or open a new chat after changing it. Connect
+  the web AI connector again after deploying this update so the client refreshes its tool list.
+
 ### Added
 
 - **`baton rasah takon` / `baton takon` launcher preference:** `baton rasah takon` sets a
@@ -26,6 +32,37 @@ All notable changes to PC MCP are documented here.
   `action="revoke"` disconnects and forgets every paired browser.
 - `npm run test:remote-browser` (54 checks): pairing, single-use codes, local-only guards,
   tool validation and protocol round-trips against a mock extension. Adds the `ws` dependency.
+- **Baton Lite (default tool surface):** new `MCP_TOOL_MODE=lite|full` setting, default
+  `lite`. `tools/list` now exposes only `baton`, `baton_help`, `grill_ask` and `grill_submit`
+  (the grill pair only when write is enabled). Every other enabled capability - remote browser,
+  automation browser, files, search, git, project handoff, shell, screen, `capabilities`,
+  `ping`, `grill_result` - is still registered with the same handler, validation, sandbox and
+  audit, but called as `baton({command:"<name>", args:{...}})`. `baton_help()` returns a compact
+  grouped catalog, `baton_help("<group>")` a guide (remote browser pairing, grill hosts, ...)
+  and `baton_help("<command>")` the exact JSON args schema generated from the command's Zod
+  shape. `grill_ask` keeps its inline MCP Apps `_meta.ui.resourceUri` with a shortened
+  description/schema, and lite-mode grill instructions point to
+  `baton({command:"grill_result", args:{session_id}})`. `capabilities` reports `tool_mode`,
+  visible `tools` and enabled `commands`. Upfront definitions + instructions drop from ~12.8k
+  to ~1.3k tokens; `MCP_TOOL_MODE=full` restores the legacy 45-tool list. Instructions now tell
+  the model to call `baton_help()` before first use and never guess arguments.
+- **External CLI bridge (CLI-Anything-style manifest/runner):** owner-only commands
+  `baton cli add <name>` (isolated venv in git-ignored `cli-envs/<name>`, pinned pip package,
+  captured help), `baton cli register <name> --exe <path>` (existing executable),
+  `baton cli list`, `baton cli doctor` and `baton cli remove <name> [--purge]`, stored in
+  git-ignored `cli-registry.json`. The agent runs an installed alias only via
+  `baton({command:"cli:<name>", args:{argv:[...]}})` (never installs packages): direct spawn
+  without a shell, required non-empty argv, optional subcommand allowlist, sandbox-confined
+  `cwd`, sanitized environment, timeout and output cap; disabled when shell access is off.
+- `baton cli` routing in `terminal/baton.cmd` plus `terminal/baton_cli.cmd`; `baton tools` now
+  prints the lite command catalog when the server is in lite mode.
+- `npm run test:lite` (`scripts/smoke-lite.js`, 50 checks): 4-tool surface, compact `grill_ask`,
+  inline MCP Apps resource, help catalog/guides/schemas, dispatcher parity, hidden-command and
+  invalid-args errors, image passthrough (real JPEG block through `baton`), remote browser
+  status, grill ask/submit/result flow, CLI bridge allowlist/no-shell/cwd guards, rasah-takon
+  live flip and restricted-mode command gating, plus the `full` fallback. `smoke-v05.js`,
+  `smoke-takon.js` and `smoke-remote-browser.js` pin `MCP_TOOL_MODE=full`; `smoke-rw.js` and
+  `smoke-browser.js` detect lite mode and dispatch through `baton` so they pass in both modes.
 
 ### Fixed
 

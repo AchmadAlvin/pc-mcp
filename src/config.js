@@ -33,6 +33,14 @@ export const PROFILES = {
 // An unset MCP_MODE falls back to "restricted", so an old or half-configured .env never gains
 // shell or write access by accident.
 const profileName = (process.env.MCP_MODE || 'restricted').trim().toLowerCase();
+
+// Lite exposes four small tools (baton, baton_help, grill_ask, grill_submit) and routes every
+// other capability through baton({command, args}). Full is the legacy 1-tool-per-capability list.
+const toolMode = (process.env.MCP_TOOL_MODE || 'lite').trim().toLowerCase();
+if (toolMode !== 'lite' && toolMode !== 'full') {
+  console.error(`[pc-mcp] Unknown MCP_TOOL_MODE "${toolMode}". Use "lite" or "full".`);
+  process.exit(1);
+}
 const profile = PROFILES[profileName];
 if (!profile) {
   console.error(`[pc-mcp] Unknown MCP_MODE "${profileName}". Use one of: ${Object.keys(PROFILES).join(', ')}.`);
@@ -55,6 +63,7 @@ const effective = {
 
 export const config = {
   name: (process.env.MCP_NAME || 'Baton').trim() || 'Baton',
+  toolMode,
   host: process.env.HOST || '127.0.0.1',
   port: numberFromEnv('PORT', 8787),
   token: process.env.MCP_TOKEN || '',
@@ -92,6 +101,10 @@ export const config = {
   browserTimeoutMs: numberFromEnv('MCP_BROWSER_TIMEOUT_MS', 30_000),
   maxWriteBytes: numberFromEnv('MAX_WRITE_BYTES', 1_500_000),
   shellTimeoutMs: numberFromEnv('MCP_SHELL_TIMEOUT_MS', 60_000),
+  // Owner-installed CLI bridge (CLI-Anything packages or local CLIs). The manifest is local-only
+  // state, not shipped in the repo; remote MCP clients can only run aliases listed there.
+  cliRegistryFile: path.resolve(process.env.MCP_CLI_REGISTRY || path.join(projectRoot, 'cli-registry.json')),
+  cliEnvsDir: path.resolve(process.env.MCP_CLI_ENVS_DIR || path.join(projectRoot, 'cli-envs')),
   // Screenshots are downscaled and sent as JPEG so they stay small enough for web AI clients.
   imageMaxWidth: numberFromEnv('MCP_IMAGE_MAX_WIDTH', 1568),
   imageQuality: Math.min(95, numberFromEnv('MCP_IMAGE_QUALITY', 75)),

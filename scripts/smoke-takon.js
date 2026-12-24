@@ -68,6 +68,7 @@ async function main() {
       MCP_ALLOW_OUTSIDE_ROOT: '',
       MCP_ALLOW_SECRETS: '',
       MCP_GRILL_OPEN_LOCAL: '0',
+      MCP_TOOL_MODE: 'full',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

@@ -13,6 +13,7 @@ import { registerRemoteBrowserTools } from './tools/remote-browser.js';
 import { getRemoteBrowserStatus } from './remote-browser.js';
 import { registerProjectTools } from './tools/project.js';
 import { registerGrillTools } from './tools/grill.js';
+import { liteDefinitionFor, registerLiteTools } from './lite.js';
 import { ok, tool } from './result.js';
 
 export { version };
@@ -22,6 +23,12 @@ const isWindows = process.platform === 'win32';
 const pdfScript = path.join(scriptsDir, isWindows ? 'pdf-text.ps1' : 'pdf-text.js');
 const ocrScript = path.join(scriptsDir, isWindows ? 'ocr.ps1' : 'ocr.js');
 
+function askPreferenceLine() {
+  return isAskBeforeUseEnabled()
+    ? 'Owner preference "baton takon" (ask first): before using Baton for a new task, ask the owner once in one short sentence; if Baton is not running, say once what to run (`baton`, then `baton_connect`) and wait. Never ask for MCP_TOKEN.'
+    : 'Owner preference "baton rasah takon" (do not ask): never ask whether to use Baton, whether it is running, or how to start it. Use the available tools directly and report the results. If a needed tool is missing or the server is unreachable, name the exact command (`baton`) once and keep going with what you have. Still confirm destructive or irreversible actions (delete, overwrite, payments, sending messages) and anything that needs a secret.';
+}
+
 function buildInstructions() {
   const fsLine = config.allowOutsideRoot
     ? `fs_* accepts absolute paths and ".."; relative paths start at ${config.root}. UNC paths and NTFS streams are blocked.`
@@ -30,12 +37,26 @@ function buildInstructions() {
     ? 'Secret-file policy is OFF: never print secrets.'
     : 'Secret files (.env, keys, credentials) are blocked.';
 
+  if (config.toolMode === 'lite') {
+    const parts = [
+      `Mode: ${mode}. Tool mode: lite. ${fsLine} ${secretsLine} Start with baton_help().`,
+      'Commands: run every capability with baton({command:"<name>", args:{...}}). Visible tools are baton, baton_help' +
+        (config.writeEnabled ? ', grill_ask, grill_submit' : '') +
+        '; remote browser, browser, files, git, project, shell and CLI apps are commands inside baton. Call baton_help("<command>") before first use; never guess arguments. For the user\'s real browser use remote_browser_* commands (call baton_help("remote_browser") first). For structured questions use grill_ask (call baton_help("grill") for details).',
+      'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Confirm destructive or irreversible actions and anything that needs a secret. Never ask for MCP_TOKEN.',
+      askPreferenceLine(),
+      config.writeEnabled
+        ? 'Relay: start a project with baton command project_open; after every finished sub-task call project_checkpoint (via baton) with your agent name so a different AI can continue exactly where you stopped.'
+        : 'Relay: start a project with baton command project_open to see where the last AI stopped.',
+      `Output is capped at ${config.maxOutputChars} characters per result.`,
+    ];
+    return parts.join('\n');
+  }
+
   const parts = [
     `Mode: ${mode}. ${fsLine} ${secretsLine} Start with fs_list(".").`,
     'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Search inside one project folder, not ".".',
-    isAskBeforeUseEnabled()
-      ? 'Owner preference "baton takon" (ask first): before using Baton for a new task, ask the owner once in one short sentence; if Baton is not running, say once what to run (`baton`, then `baton_connect`) and wait. Never ask for MCP_TOKEN.'
-      : 'Owner preference "baton rasah takon" (do not ask): never ask whether to use Baton, whether it is running, or how to start it. Use the available tools directly and report the results. If a needed tool is missing or the server is unreachable, name the exact command (`baton`) once and keep going with what you have. Still confirm destructive or irreversible actions (delete, overwrite, payments, sending messages) and anything that needs a secret.',
+    askPreferenceLine(),
     config.writeEnabled
       ? 'Relay: when you start on a project folder, call project_open(path) first. After every finished sub-task call project_checkpoint with your agent name, so a different AI (any provider, a new chat, another account) can continue exactly where you stopped.'
       : 'Relay: when you start on a project folder, call project_open(path) to see where the last AI stopped.',
@@ -85,12 +106,20 @@ export function createMcpServer() {
     },
   );
 
-  // Single source of truth: whatever gets registered is what capabilities reports.
+  // Single source of truth: allCommands is every capability enabled by the current profile;
+  // registered is only the subset exposed in tools/list (all of them in full mode, or the tiny
+  // lite surface in lite mode). capabilities reports both.
+  const allCommands = new Map();
   const registered = new Set();
+  const isLite = config.toolMode === 'lite';
+  const liteVisible = new Set(['grill_ask', 'grill_submit']);
   const registerTool = server.registerTool.bind(server);
   server.registerTool = (name, definition, handler) => {
+    allCommands.set(name, { name, definition, handler });
+    if (isLite && !liteVisible.has(name)) return undefined;
     registered.add(name);
-    return registerTool(name, definition, handler);
+    const exposed = isLite ? liteDefinitionFor(name, definition) : definition;
+    return registerTool(name, exposed, handler);
   };
 
   registerSysTools(server);
@@ -119,6 +148,7 @@ export function createMcpServer() {
           name: config.name,
           version,
           mode,
+          tool_mode: config.toolMode,
           ask_before_use: isAskBeforeUseEnabled(),
           launcher_preference: isAskBeforeUseEnabled() ? 'takon' : 'rasah-takon',
           sandbox_root: config.root,
@@ -126,6 +156,7 @@ export function createMcpServer() {
           secrets_blocked: !config.allowSecrets,
           shell_confined_to_sandbox: false,
           tools: [...registered].sort(),
+          ...(isLite ? { commands: [...allCommands.keys()].sort() } : {}),
           images:
             config.screenEnabled || config.browserEnabled
               ? { format: 'jpeg', max_width: config.imageMaxWidth, quality: config.imageQuality }
@@ -173,6 +204,7 @@ export function createMcpServer() {
           pong: true,
           time: new Date().toISOString(),
           mode,
+          tool_mode: config.toolMode,
           sandbox: config.root,
           write: config.writeEnabled,
           shell: config.shellEnabled,
@@ -182,6 +214,15 @@ export function createMcpServer() {
       ),
     ),
   );
+
+  if (isLite) {
+    registerLiteTools({
+      registerTool,
+      commands: allCommands,
+      visibleTools: registered,
+      markVisible: (name) => registered.add(name),
+    });
+  }
 
   return server;
 }

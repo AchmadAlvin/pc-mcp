@@ -9,6 +9,8 @@ const base = process.env.BASE_URL || `http://127.0.0.1:${process.env.PORT}`;
 const url = `${base}/t/${process.env.MCP_TOKEN}/mcp`;
 
 let id = 0;
+let lite = false;
+const visible = new Set();
 async function rpc(method, params) {
   const response = await fetch(url, {
     method: 'POST',
@@ -27,7 +29,8 @@ async function rpc(method, params) {
 }
 
 async function call(name, args) {
-  const response = await rpc('tools/call', { name, arguments: args });
+  const direct = !lite || visible.has(name);
+  const response = await rpc('tools/call', direct ? { name, arguments: args } : { name: 'baton', arguments: { command: name, args } });
   if (response.error) return { ok: false, text: `RPC error: ${response.error.message}` };
   const text = response.result?.content?.[0]?.text ?? '';
   return { ok: !response.result?.isError, text };
@@ -61,6 +64,14 @@ await rpc('initialize', {
 
 const list = await rpc('tools/list', {});
 const names = list.result.tools.map((t) => t.name);
+for (const name of names) visible.add(name);
+lite = visible.has('baton') && !visible.has('fs_read');
+let commands = new Set(names);
+if (lite) {
+  const capsResp = await rpc('tools/call', { name: 'baton', arguments: { command: 'capabilities', args: {} } });
+  const caps = parse(capsResp.result?.content?.[0]?.text ?? '');
+  commands = new Set(caps?.commands ?? []);
+}
 for (const tool of [
   'fs_write',
   'fs_append',
@@ -76,7 +87,11 @@ for (const tool of [
   'capabilities',
   'shell_run',
 ]) {
-  check(`tool registered: ${tool}`, names.includes(tool), names.join(','));
+  check(
+    `${lite ? 'command available' : 'tool registered'}: ${tool}`,
+    visible.has(tool) || commands.has(tool),
+    `${names.join(',')} | ${[...commands].join(',')}`,
+  );
 }
 
 // Remove leftovers from an interrupted earlier run.
@@ -294,7 +309,9 @@ const caps = await call('capabilities', {});
 const capsJson = parse(caps.text);
 check(
   'capabilities lists tools',
-  caps.ok && Array.isArray(capsJson?.tools) && capsJson.tools.includes('fs_edit'),
+  caps.ok &&
+    Array.isArray(capsJson?.tools) &&
+    (capsJson.tools.includes('fs_edit') || (capsJson.commands ?? []).includes('fs_edit')),
   caps.text,
 );
 check(
