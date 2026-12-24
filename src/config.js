@@ -34,7 +34,7 @@ export const PROFILES = {
 // shell or write access by accident.
 const profileName = (process.env.MCP_MODE || 'restricted').trim().toLowerCase();
 
-// Lite exposes four small tools (baton, baton_help, grill_ask, grill_submit) and routes every
+// Lite exposes two small tools (baton, grill_ask) and routes every
 // other capability through baton({command, args}). Full is the legacy 1-tool-per-capability list.
 const toolMode = (process.env.MCP_TOOL_MODE || 'lite').trim().toLowerCase();
 if (toolMode !== 'lite' && toolMode !== 'full') {

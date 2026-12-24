@@ -82,12 +82,13 @@ TAKON (apakah AI boleh bertanya dulu)
   Berlaku untuk chat BARU: instruksi MCP dibaca saat chat dimulai.
 
 MODE TOOL RINGKAS (LITE - default)
-  MCP tools/list hanya menampilkan 4 tool kecil: baton, baton_help, grill_ask, grill_submit.
-  Semua kemampuan lain (remote browser, browser, file, git, shell, dll.) tetap tersedia
-  sebagai perintah di dalam baton({command:"<nama>", args:{...}}); AI memanggil baton_help()
-  dulu untuk melihat daftar perintah dan skema argumennya. Di mode restricted hanya baton
-  dan baton_help yang tampil. Untuk kembali ke daftar 45 tool lama, set MCP_TOOL_MODE=full
-  di .env lalu jalankan: baton refresh.
+  MCP tools/list hanya menampilkan 2 tool kecil: baton dan grill_ask (grill_ask hanya jika
+  akses write aktif). Semua kemampuan lain (help, grill_submit, grill_result, remote browser,
+  browser, file, git, shell, dll.) tetap tersedia sebagai perintah di dalam
+  baton({command:"<nama>", args:{...}}); AI memanggil baton({command:"help"}) dulu untuk
+  melihat daftar perintah dan skema argumennya. Di mode restricted hanya baton yang tampil.
+  Untuk kembali ke daftar 45 tool lama, set MCP_TOOL_MODE=full di .env lalu jalankan:
+  baton refresh.
 
 GRILL (tanya jawab terstruktur)
   Claude / ChatGPT : memakai pilihan interaktif bawaan mereka

@@ -60,7 +60,7 @@ const names = list.result.tools.map((tool) => tool.name).sort();
 console.log('tools:', names.join(', '));
 const lite = names.includes('baton') && !names.includes('fs_read');
 if (lite) {
-  assert(names.includes('baton_help'), 'baton_help tool missing');
+  assert(names.includes('grill_ask') || names.length === 1, 'unexpected lite tool surface');
   const capsResp = await rpc({
     jsonrpc: '2.0',
     id: 20,

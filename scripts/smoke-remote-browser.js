@@ -12,8 +12,11 @@ import { WebSocket } from 'ws';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sandbox = path.join(root, 'test-root');
 const logs = path.join(root, 'test-logs', `remote-browser-${process.pid}`);
-const port = 18890;
+const port = Number(process.env.SMOKE_PORT || 18890);
 const token = crypto.randomBytes(32).toString('base64url');
+// SMOKE_TOOL_MODE=lite routes every remote_browser_* (and capabilities) through the baton
+// command so the same 8-function suite proves parity in the default lite surface.
+const TOOL_MODE = process.env.SMOKE_TOOL_MODE === 'lite' ? 'lite' : 'full';
 const wsUrl = `ws://127.0.0.1:${port}/extension`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,7 +46,7 @@ function startServer() {
       MCP_BROWSER_HEADLESS: '1',
       MCP_GRILL_OPEN_LOCAL: '0',
       MCP_LOGIN_OPEN_LOCAL: '0',
-      MCP_TOOL_MODE: 'full',
+      MCP_TOOL_MODE: TOOL_MODE,
       MCP_ENABLE_WRITE: '',
       MCP_ENABLE_SHELL: '',
       MCP_ENABLE_BROWSER: '1',
@@ -94,7 +97,8 @@ function apiClient() {
     return { status: res.status, body };
   }
   async function call(name, args = {}) {
-    const { body } = await rpc('tools/call', { name, arguments: args });
+    const params = TOOL_MODE === 'lite' ? { name: 'baton', arguments: { command: name, args } } : { name, arguments: args };
+    const { body } = await rpc('tools/call', params);
     const result = body?.result;
     const text = (result?.content ?? []).find((block) => block.type === 'text')?.text ?? body?.error?.message ?? '';
     return { ok: !!result && !result.isError, text, content: result?.content ?? [], raw: body };
@@ -261,9 +265,18 @@ try {
     'remote_browser_screenshot',
     'remote_browser_script',
   ];
-  check('remote browser tools are registered', expected.every((name) => list.includes(name)), list.join(','));
+  if (TOOL_MODE === 'lite') {
+    check(
+      'remote browser tools are exposed as baton commands',
+      list.includes('baton') && !list.some((name) => name.startsWith('remote_browser_')),
+      list.join(','),
+    );
+  } else {
+    check('remote browser tools are registered', expected.every((name) => list.includes(name)), list.join(','));
+  }
   const caps = JSON.parse((await api.call('capabilities')).text);
-  check('capabilities lists the remote browser tools', expected.every((name) => caps.tools.includes(name)) && caps.remote_browser?.connected === false);
+  const advertised = TOOL_MODE === 'lite' ? caps.commands : caps.tools;
+  check('capabilities lists the remote browser tools', expected.every((name) => advertised.includes(name)) && caps.remote_browser?.connected === false);
 
   console.log('\n[local-only guards]');
   const setupPage = await rawRequest('/extension', { Host: `127.0.0.1:${port}` });

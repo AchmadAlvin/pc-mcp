@@ -39,15 +39,12 @@ function buildInstructions() {
 
   if (config.toolMode === 'lite') {
     const parts = [
-      `Mode: ${mode}. Tool mode: lite. ${fsLine} ${secretsLine} Start with baton_help().`,
-      'Commands: run every capability with baton({command:"<name>", args:{...}}). Visible tools are baton, baton_help' +
-        (config.writeEnabled ? ', grill_ask, grill_submit' : '') +
-        '; remote browser, browser, files, git, project, shell and CLI apps are commands inside baton. Call baton_help("<command>") before first use; never guess arguments. For the user\'s real browser use remote_browser_* commands (call baton_help("remote_browser") first). For structured questions use grill_ask (call baton_help("grill") for details).',
+      `Mode: ${mode}; tool mode: lite. Visible tools: baton${config.writeEnabled ? ', grill_ask' : ''}. Run all else with baton({command:"<name>",args:{...}}). Start with baton({command:"help"}); before first use call baton({command:"help",args:{topic:"<group>|<command>"}}) and never guess args. Use remote_browser_* for the user's real browser; grill_ask for structured questions. ${fsLine} ${secretsLine}`,
       'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Confirm destructive or irreversible actions and anything that needs a secret. Never ask for MCP_TOKEN.',
       askPreferenceLine(),
       config.writeEnabled
-        ? 'Relay: start a project with baton command project_open; after every finished sub-task call project_checkpoint (via baton) with your agent name so a different AI can continue exactly where you stopped.'
-        : 'Relay: start a project with baton command project_open to see where the last AI stopped.',
+        ? 'Relay: start a project with baton({command:"project_open", args:{path}}); after every finished sub-task call baton({command:"project_checkpoint", ...}) with your agent name so a different AI can continue exactly where you stopped.'
+        : 'Relay: start a project with baton({command:"project_open", args:{path}}) to see where the last AI stopped.',
       `Output is capped at ${config.maxOutputChars} characters per result.`,
     ];
     return parts.join('\n');
@@ -112,7 +109,7 @@ export function createMcpServer() {
   const allCommands = new Map();
   const registered = new Set();
   const isLite = config.toolMode === 'lite';
-  const liteVisible = new Set(['grill_ask', 'grill_submit']);
+  const liteVisible = new Set(['grill_ask']);
   const registerTool = server.registerTool.bind(server);
   server.registerTool = (name, definition, handler) => {
     allCommands.set(name, { name, definition, handler });
@@ -156,7 +153,7 @@ export function createMcpServer() {
           secrets_blocked: !config.allowSecrets,
           shell_confined_to_sandbox: false,
           tools: [...registered].sort(),
-          ...(isLite ? { commands: [...allCommands.keys()].sort() } : {}),
+          ...(isLite ? { commands: [...new Set([...allCommands.keys(), 'help'])].sort() } : {}),
           images:
             config.screenEnabled || config.browserEnabled
               ? { format: 'jpeg', max_width: config.imageMaxWidth, quality: config.imageQuality }
