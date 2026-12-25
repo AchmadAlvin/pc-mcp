@@ -9,6 +9,7 @@ const SUMMARIES = {
   help: 'Show the command catalog, a group guide, or exact args for one command/CLI.',
   capabilities: 'Exact mode, limits, visible tools and command names.',
   ping: 'Health check: pong, mode, sandbox root and enabled features.',
+  notify_done: 'Send a desktop notification (Windows/Linux) that this AI conversation finished its work.',
   fs_list: 'List files/folders inside the sandbox (with optional glob/depth).',
   fs_stat: 'File/folder metadata and SHA-256 hash.',
   fs_read: 'Read a text file with line numbers (offset/limit, capped).',
@@ -63,7 +64,7 @@ const GROUPS = [
   ['git', ['git_status', 'git_diff', 'git_log', 'git_commit']],
   ['shell', ['shell_run']],
   ['sys', ['sys_info', 'disk_usage', 'screen_capture']],
-  ['core', ['help', 'capabilities', 'ping']],
+  ['core', ['help', 'capabilities', 'ping', 'notify_done']],
 ];
 
 const GROUP_OF = new Map();

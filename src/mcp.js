@@ -13,6 +13,7 @@ import { registerRemoteBrowserTools } from './tools/remote-browser.js';
 import { getRemoteBrowserStatus } from './remote-browser.js';
 import { registerProjectTools } from './tools/project.js';
 import { registerGrillTools } from './tools/grill.js';
+import { registerNotifyTools } from './tools/notify.js';
 import { liteDefinitionFor, registerLiteTools } from './lite.js';
 import { ok, tool } from './result.js';
 
@@ -39,8 +40,9 @@ function buildInstructions() {
 
   if (config.toolMode === 'lite') {
     const parts = [
-      `Mode: ${mode}; tool mode: lite. Visible tools: baton${config.writeEnabled ? ', grill_ask' : ''}. Run all else with baton({command:"<name>",args:{...}}). Start with baton({command:"help"}); before first use call baton({command:"help",args:{topic:"<group>|<command>"}}) and never guess args. Use remote_browser_* for the user's real browser; grill_ask for structured questions. ${fsLine} ${secretsLine}`,
+      `Mode: ${mode}; tool mode: lite. Visible tools: baton${config.writeEnabled ? ', grill_ask' : ''}. Run all else with baton({command:"<name>",args:{...}}). Start with baton({command:"help"}); before first use call help {topic:"<group>|<command>"}; never guess args. Use remote_browser_* for the user's real browser; grill_ask for structured questions. ${fsLine} ${secretsLine}`,
       'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Confirm destructive or irreversible actions and anything that needs a secret. Never ask for MCP_TOKEN.',
+      'Finish: before final reply call baton({command:"notify_done",args:{ai,conversation,status,summary}}).',
       askPreferenceLine(),
       config.writeEnabled
         ? 'Relay: start a project with baton({command:"project_open", args:{path}}); after every finished sub-task call baton({command:"project_checkpoint", ...}) with your agent name so a different AI can continue exactly where you stopped.'
@@ -53,6 +55,7 @@ function buildInstructions() {
   const parts = [
     `Mode: ${mode}. ${fsLine} ${secretsLine} Start with fs_list(".").`,
     'Rules: report only what tool results show (quote path, exit_code, sha256). If a tool fails or output is truncated, say so; never invent output. Read before you write (fs_read or code_search, then fs_edit with enough context to match once). Search inside one project folder, not ".".',
+    'Finish: before final reply call notify_done({ai, conversation, status, summary}).',
     askPreferenceLine(),
     config.writeEnabled
       ? 'Relay: when you start on a project folder, call project_open(path) first. After every finished sub-task call project_checkpoint with your agent name, so a different AI (any provider, a new chat, another account) can continue exactly where you stopped.'
@@ -120,6 +123,7 @@ export function createMcpServer() {
   };
 
   registerSysTools(server);
+  registerNotifyTools(server);
   registerFsTools(server);
   registerSearchTools(server);
   registerProjectTools(server);
