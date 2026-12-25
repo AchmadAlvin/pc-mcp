@@ -6,11 +6,33 @@ All notable changes to PC MCP are documented here.
 
 ### Changed
 
-- Default MCP tool surface is now Baton Lite (see below). The legacy 45-tool list remains
+- Default MCP tool surface is now Baton Lite (see below). The legacy 46-tool list remains
   available with `MCP_TOOL_MODE=full`; reconnect or open a new chat after changing it. Connect
   the web AI connector again after deploying this update so the client refreshes its tool list.
 
 ### Added
+
+- **Desktop notifications (`notify_done`):** native Windows/Linux reminder that a web AI finished
+  its turn. Instructions tell the model to call `notify_done` once before its final reply (in lite
+  mode: `baton({command:"notify_done", args:{ai, conversation, status, summary}})`) with
+  `ai` = `gemini|claude|chatgpt|other`, `conversation` = conversation title (1-120 chars),
+  `status` = `done|needs_input|failed` (labels `Selesai`, `Butuh jawaban`, `Gagal`) and optional
+  `summary` (up to 200 chars). Windows shows a toast through a new PowerShell WinRT helper
+  (`scripts/notify-windows.ps1`, ASCII-only, inbox PowerShell AUMID) with the AI badge as
+  `appLogoOverride`, conversation title, `Provider · status`, summary and `Baton` attribution;
+  Linux tries `notify-send` (libnotify), then `dunstify`, then `gdbus`
+  (`org.freedesktop.Notifications.Notify`), returning distro hint lines (Arch:
+  `sudo pacman -S --needed libnotify`) when no helper is installed or all fail. Original
+  brand-colored 128x128 PNG badges are bundled in `assets/notify/` (`gemini`, `claude`,
+  `chatgpt`, `generic`). The notifier never throws into the AI turn: it returns structured
+  `{delivered, channel?, reason, detail?, hints?}`, suppresses identical notifications for 15 s,
+  spaces deliveries by 2 s and caps them at 12 per minute. Enabled by default; `MCP_NOTIFY=0`
+  disables delivery (`reason:"disabled"`). The server cannot observe the final streaming reply or
+  the real browser tab title, so the notification fires when the model calls the tool using the
+  title/summary it passes. New `npm run test:notify` (39 checks: formatting, Windows/Linux
+  adapters, fallbacks, icon assets, dedupe/rate limits; no real popups) runs on Windows and Linux
+  CI, and `test:lite` covers the lite command, help schema and `MCP_NOTIFY=0` behaviour. Reconnect
+  the web AI connector or open a new chat so the new finish instruction reaches the client.
 
 - **Linux/macOS `baton connect -Copy`:** works with quick tunnels (reads the newest
   `https://*.trycloudflare.com` URL from `logs/quick-tunnel*.log` when `PUBLIC_HOST` is empty;
@@ -60,7 +82,8 @@ All notable changes to PC MCP are documented here.
   instructions point to `baton` commands for submit/result. `capabilities` reports `tool_mode`,
   visible `tools` and enabled `commands`. Upfront definitions + instructions drop from ~12.8k
   tokens (45 tools) to ~0.8k tokens (~3.1k characters total, down from ~5.6k characters for the
-  first 4-tool lite version); `MCP_TOOL_MODE=full` restores the legacy 45-tool list.
+  first 4-tool lite version); `MCP_TOOL_MODE=full` restores the full per-capability list (46
+  tools).
   Instructions now tell the model to call `baton({command:"help"})` before first use and never
   guess arguments.
 - **External CLI bridge (CLI-Anything-style manifest/runner):** owner-only commands

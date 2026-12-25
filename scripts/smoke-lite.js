@@ -51,6 +51,7 @@ function startServer(port, token, env = {}) {
       MCP_ALLOW_OUTSIDE_ROOT: '',
       MCP_ALLOW_SECRETS: '',
       MCP_GRILL_OPEN_LOCAL: '0',
+      MCP_NOTIFY: '0',
       MCP_CLI_REGISTRY: cliRegistry,
       MCP_CLI_ENVS_DIR: cliEnvs,
       ...env,
@@ -169,6 +170,7 @@ async function main() {
   const api = makeClient(BASE_PORT, token1);
   let instructions = await api.initialize();
   check('instructions mention lite mode and the help command', /tool mode: lite/i.test(instructions) && instructions.includes('baton({command:"help"})'), instructions);
+  check('instructions tell the AI to call notify_done before finishing', instructions.includes('baton({command:"notify_done"'), instructions);
   check('instructions use takon when marker is absent', instructions.includes('Owner preference "baton takon" (ask first)'), instructions);
 
   const tools = await api.listTools();
@@ -185,7 +187,7 @@ async function main() {
         name.startsWith('remote_browser_') ||
         name.startsWith('browser_') ||
         name.startsWith('fs_') ||
-        ['shell_run', 'grill_result', 'grill_submit', 'baton_help', 'capabilities', 'ping'].includes(name),
+        ['shell_run', 'grill_result', 'grill_submit', 'baton_help', 'capabilities', 'ping', 'notify_done'].includes(name),
     ),
     names.join(','),
   );
@@ -210,10 +212,12 @@ async function main() {
   // Help (through the baton command; baton_help alias also works)
   const help = (topic) => api.call('baton', { command: 'help', args: topic ? { topic } : {} });
   const catalog = await help();
-  check('baton help returns a compact catalog', catalog.ok && catalog.text.includes('remote_browser') && catalog.text.includes('fs_read') && catalog.text.includes('grill_ask') && catalog.text.includes('help'), catalog.text.slice(0, 400));
+  check('baton help returns a compact catalog', catalog.ok && catalog.text.includes('remote_browser') && catalog.text.includes('fs_read') && catalog.text.includes('grill_ask') && catalog.text.includes('notify_done') && catalog.text.includes('help'), catalog.text.slice(0, 400));
   check('catalog stays small (< 3000 chars)', catalog.text.length < 3000, `len=${catalog.text.length}`);
   const aliasHelp = await api.call('baton', { command: 'baton_help', args: { topic: 'git' } });
   check('baton_help alias still works as a command', aliasHelp.ok && aliasHelp.text.includes('git_commit'), aliasHelp.text.slice(0, 300));
+  const notifyHelp = await help('notify_done');
+  check('help("notify_done") exposes its args schema', notifyHelp.ok && notifyHelp.text.includes('Command: notify_done') && notifyHelp.text.includes('conversation') && notifyHelp.text.includes('status') && notifyHelp.text.includes('summary'), notifyHelp.text.slice(0, 500));
   const rbHelp = await help('remote_browser');
   check('help("remote_browser") carries pairing + untrusted guidance', rbHelp.ok && rbHelp.text.includes('remote_browser_connect') && rbHelp.text.includes('pair') && /untrusted/i.test(rbHelp.text) && rbHelp.text.includes('snapshot'), rbHelp.text.slice(0, 500));
   const snapHelp = await help('remote_browser_snapshot');
@@ -229,8 +233,12 @@ async function main() {
   const caps = parseJson((await api.call('baton', { command: 'capabilities', args: {} })).text);
   check('capabilities via baton reports lite mode', caps?.tool_mode === 'lite' && caps?.mode === 'standard', JSON.stringify(caps && { mode: caps.mode, tool_mode: caps.tool_mode }));
   check('capabilities.tools equals visible tools/list', JSON.stringify(caps?.tools) === JSON.stringify(names), JSON.stringify(caps?.tools));
-  check('capabilities.commands lists hidden commands', Array.isArray(caps?.commands) && caps.commands.includes('remote_browser_snapshot') && caps.commands.includes('grill_result') && caps.commands.includes('grill_submit') && caps.commands.includes('help') && caps.commands.includes('shell_run') && caps.commands.includes('fs_read'), JSON.stringify(caps?.commands?.slice(0, 10)));
+  check('capabilities.commands lists hidden commands', Array.isArray(caps?.commands) && caps.commands.includes('remote_browser_snapshot') && caps.commands.includes('grill_result') && caps.commands.includes('grill_submit') && caps.commands.includes('notify_done') && caps.commands.includes('help') && caps.commands.includes('shell_run') && caps.commands.includes('fs_read'), JSON.stringify(caps?.commands?.slice(0, 10)));
   check('capabilities ask_before_use=true in takon mode', caps?.ask_before_use === true && caps?.launcher_preference === 'takon', JSON.stringify(caps && { ask: caps.ask_before_use, pref: caps.launcher_preference }));
+  const notifyOff = parseJson((await api.call('baton', { command: 'notify_done', args: { ai: 'gemini', conversation: 'Tes Lite', status: 'done', summary: 'ok' } })).text);
+  check('notify_done reports disabled when MCP_NOTIFY=0', notifyOff?.delivered === false && notifyOff?.reason === 'disabled', JSON.stringify(notifyOff));
+  const notifyBad = await api.call('baton', { command: 'notify_done', args: { ai: 'gemini' } });
+  check('notify_done validates conversation via the lite dispatcher', !notifyBad.ok && notifyBad.text.includes('Invalid args for notify_done'), notifyBad.text);
 
   const status = await api.call('baton', { command: 'remote_browser_connect', args: { action: 'status' } });
   const statusJson = parseJson(status.text);

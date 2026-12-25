@@ -690,6 +690,10 @@ Baton - perintah terminal (Linux)
 Bentuk lengkap juga bisa: baton_health, baton_connect, baton_stop, baton_end,
   baton_rasah_takon, baton_takon, dst.
 Service dikelola dengan: systemctl --user status baton.service
+
+Notifikasi desktop (notify_done) aktif default; di Linux butuh notify-send (libnotify):
+  Arch: sudo pacman -S --needed libnotify | Debian/Ubuntu: sudo apt install libnotify-bin
+  Matikan: set MCP_NOTIFY=0 di .env lalu jalankan `baton refresh`.
 EOF
 }
 

@@ -16,7 +16,8 @@
     "test:v05": "node scripts/smoke-v05.js",
     "test:remote-browser": "node scripts/smoke-remote-browser.js",
     "test:takon": "node scripts/smoke-takon.js",
-    "test:lite": "node scripts/smoke-lite.js"
+    "test:lite": "node scripts/smoke-lite.js",
+    "test:notify": "node scripts/smoke-notify.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

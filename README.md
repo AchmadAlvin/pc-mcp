@@ -45,7 +45,7 @@ it instead of guessing, and to quote real paths, exit codes and hashes when clai
 
 ### Baton Lite (default tool surface)
 
-By default the MCP `tools/list` exposes only **2 small tools** instead of 45, cutting the
+By default the MCP `tools/list` exposes only **2 small tools** instead of 46, cutting the
 fixed payload from ~12.8k tokens to ~0.8k tokens (~3.1k characters for tool definitions plus
 instructions):
 
@@ -55,8 +55,8 @@ instructions):
 | `grill_ask` | Structured questions to the human (kept visible so inline MCP Apps `_meta.ui` still works) |
 
 Every other capability (remote browser, automation browser, files, git, project handoff,
-shell, screen, `capabilities`, `ping`, `grill_submit`, `grill_result`, `help`) is still
-registered and works exactly the same through `baton({command, args})`; only the upfront
+shell, screen, `notify_done`, `capabilities`, `ping`, `grill_submit`, `grill_result`, `help`) is
+still registered and works exactly the same through `baton({command, args})`; only the upfront
 schema list is hidden, and the `help` command prints the exact schema when the model asks.
 The inline grill form submits answers through `baton({command:"grill_submit", args})`. Same
 handlers, validation, sandbox and audit log as before. Optional profile gating is unchanged:
@@ -80,6 +80,8 @@ one-tool-per-capability list (for example if a client cannot call the dispatcher
 - **Tesseract** for OCR on Linux/macOS (optional; Windows uses built-in Windows OCR)
 - Linux screen capture (optional): **grim** on Wayland, or **scrot** / ImageMagick **import** on X11,
   plus ImageMagick (`magick`/`convert`) or **ffmpeg** to produce the JPEG
+- Linux desktop notifications (optional): **libnotify** (`notify-send`); `dunstify` (dunst) or
+  `gdbus` (glib2) are tried as fallbacks. Windows needs no extra install.
 - A Cloudflare account with a domain for a stable URL (optional; quick tunnels work without one)
 - An MCP client that supports Streamable HTTP, such as a Gemini custom connector
 
@@ -94,16 +96,16 @@ winget install BurntSushi.ripgrep.MSVC
 On Arch Linux:
 
 ```bash
-sudo pacman -S nodejs npm cloudflared ripgrep poppler xdg-utils
+sudo pacman -S nodejs npm cloudflared ripgrep poppler xdg-utils libnotify
 # optional: clipboard for `baton connect -Copy` (Wayland uses wl-clipboard, X11 uses xclip/xsel)
 sudo pacman -S wl-clipboard xclip
 # optional browser / screen capture / OCR
 sudo pacman -S chromium imagemagick grim tesseract tesseract-data-eng
 ```
 
-On Debian/Ubuntu the equivalents are `nodejs npm cloudflared ripgrep poppler-utils xdg-utils`,
-optional `wl-clipboard xclip`, plus `chromium imagemagick grim tesseract-ocr ffmpeg` (`scrot`
-for X11).
+On Debian/Ubuntu the equivalents are `nodejs npm cloudflared ripgrep poppler-utils xdg-utils
+libnotify-bin`, optional `wl-clipboard xclip`, plus `chromium imagemagick grim tesseract-ocr ffmpeg`
+(`scrot` for X11).
 
 ---
 
@@ -272,7 +274,7 @@ Independent of the access mode, `MCP_TOOL_MODE` decides how capabilities are sho
   `baton`; the model calls `baton({command:"help"})` first and gets exact args on demand.
   `capabilities` (through `baton`) reports `tool_mode: "lite"`, visible `tools` and all enabled
   `commands`.
-- `full` — the legacy list with one MCP tool per capability (45 tools in unrestricted mode).
+- `full` — the legacy list with one MCP tool per capability (46 tools in unrestricted mode).
 
 Changing `.env` requires a server restart (`baton refresh`), and the connector tool list only
 refreshes on the client side after reconnecting / starting a new chat.
@@ -374,6 +376,43 @@ The server cannot push a message into a web AI chat, so when the form had to be 
 (step 3/4) one short trigger word from the human is unavoidable. The form URL carries a per-session token derived
 from the owner token; only its hash is stored, it expires after `MCP_GRILL_TTL_MS` (default 24h),
 and the HTTP log masks it. Grill tools exist only in write-enabled modes.
+
+## Desktop notifications (`notify_done`)
+
+When a web AI finishes a turn, Baton can show a native desktop notification on the PC so you do
+not have to keep watching the chat tab. The instructions tell the model to call `notify_done`
+once before its final reply (in lite mode: `baton({command:"notify_done", args:{...}})`).
+
+| Arg | Values | Meaning |
+| --- | --- | --- |
+| `ai` | `gemini`, `claude`, `chatgpt`, `other` (default) | Chooses the badge icon and provider label. |
+| `conversation` | 1–120 chars, required | Conversation title shown as the notification title. |
+| `status` | `done` (default), `needs_input`, `failed` | Shown as `Selesai`, `Butuh jawaban` or `Gagal`. |
+| `summary` | up to 200 chars, optional | One-line summary of the work or failure. |
+
+- **Windows:** a toast via Windows PowerShell (`scripts/notify-windows.ps1`), with the AI badge as
+  `appLogoOverride`, the conversation name, `Provider · status`, the summary and a `Baton`
+  attribution. No extra install; it uses the inbox PowerShell AUMID. If Focus Assist / Do Not
+  Disturb is on, Windows may hold the toast in the notification center.
+- **Linux:** tries `notify-send` (libnotify), then `dunstify`, then `gdbus`
+  (`org.freedesktop.Notifications.Notify`), with the icon passed as the app icon. If no helper is
+  available the result includes distro install hints, for example
+  `sudo pacman -S --needed libnotify` on Arch or `sudo apt install libnotify-bin` on
+  Debian/Ubuntu. WSL needs WSLg (DBus session) or a native Linux desktop.
+- **Icons:** original brand-colored badges bundled locally in
+  `assets/notify/{gemini,claude,chatgpt,generic}.png` (128x128 PNG); no network fetch.
+- **Result:** `notify_done` returns JSON such as `{delivered:true, channel:"windows-toast", ai, status}`
+  or `{delivered:false, reason:"no_helper"|"helper_failed"|"timeout"|"rate_limited"|"duplicate"|
+  "disabled"|"unsupported_platform", hints?}` and never throws into the AI turn. Identical
+  notifications inside 15 s are deduplicated, deliveries are at least 2 s apart and capped at
+  12 per minute.
+- **Off switch:** `MCP_NOTIFY=0` in `.env` (then `baton refresh`); the tool stays registered and
+  answers `{delivered:false, reason:"disabled"}`.
+
+Limits: the MCP server cannot see the AI's final streaming reply or the real browser tab title,
+so the notification fires when the model calls the tool, using the title and summary it passes.
+Chats started before the update keep their old instructions until the connector is reconnected or
+a new chat is opened (the tool itself works immediately).
 
 ## Screenshots
 
@@ -575,6 +614,7 @@ Copy `.env.example` to `.env`, or let `scripts/setup.sh` (Linux/macOS) or `scrip
 | `MCP_LOG_DIR` | `./logs` | Where audit, HTTP log and `fs_edit` backups are written. |
 | `MCP_MODE` | `restricted` | `restricted`, `standard` or `unrestricted`. See [Modes](#modes). |
 | `MCP_TOOL_MODE` | `lite` | `lite` (2 visible tools: `baton` + `grill_ask`, everything else as `baton` commands) or `full` (legacy one tool per capability). |
+| `MCP_NOTIFY` | `1` | Desktop notifications from `notify_done` (Windows/Linux). Set `0` to disable and return `reason:"disabled"`. |
 | `MCP_CLI_REGISTRY` | `./cli-registry.json` | Local manifest of owner-registered external CLIs (git-ignored). |
 | `MCP_CLI_ENVS_DIR` | `./cli-envs` | Isolated virtualenvs for `baton cli add` (git-ignored). |
 | `MCP_ENABLE_WRITE` | by mode | Override: write/edit/delete tools (`1`/`0`). |
@@ -629,6 +669,7 @@ MCP tool again.
 | `git_status` | Repository status. |
 | `git_diff` | Staged/unstaged diff. |
 | `git_log` | Commit history. |
+| `notify_done` | Desktop notification that this AI conversation finished (`ai`, `conversation`, `status`, `summary`). See [Desktop notifications](#desktop-notifications-notify_done). |
 
 ### Write and shell
 
@@ -816,12 +857,14 @@ npm run test:browser   # open, snapshot, fill, click, tabs, screenshot, eval (28
 npm run test:lite      # self-contained: 2-tool surface, help, dispatcher, CLI bridge, grill, image passthrough
 npm run test:v05       # self-contained: modes, handoff board, image results (MCP_TOOL_MODE=full)
 npm run test:takon     # self-contained: ask/rasah-takon launcher and live instruction flip
+npm run test:notify    # self-contained: notification format, Windows/Linux adapters, icons, rate limits (no popups)
 npm run test:remote-browser   # self-contained: pairing, local-only guards, real-browser tools (mock extension)
 $env:SMOKE_TOOL_MODE = "lite"; $env:SMOKE_PORT = "18891"; npm run test:remote-browser   # same suite through baton in lite mode
 ```
 
-`test:lite`, `test:v05`, `test:takon` and `test:remote-browser` spawn their own temporary
-server(s) and do not need Baton running. `test:client`, `test:rw` and `test:browser` use the
+`test:lite`, `test:v05`, `test:takon`, `test:notify` and `test:remote-browser` are self-contained
+and do not need Baton running (`test:notify` fakes the helper processes and never shows a real
+desktop popup; `test:lite` sets `MCP_NOTIFY=0` for its temporary servers). `test:client`, `test:rw` and `test:browser` use the
 local server from `.env`; the scripts detect lite mode and route calls through `baton`.
 `test:remote-browser` defaults to `full`; set `SMOKE_TOOL_MODE=lite` (and `SMOKE_PORT` if the
 default test port is busy) to run all eight `remote_browser_*` functions via `baton`.
@@ -850,6 +893,7 @@ npm run test:client
 | Browser tool missing | Set `MCP_ENABLE_BROWSER=1`, install Chrome/Chromium, restart the launcher. |
 | Browser fails to open | Close an old automation browser window; Windows profile is in `%LOCALAPPDATA%\pc-mcp`, Linux in `~/.config/pc-mcp`. |
 | `remote_browser_*` says "belum terhubung" | Load `extension/` unpacked, run `remote_browser_connect(action="pair")`, paste the code in the popup. Check `http://127.0.0.1:8787/extension`. |
+| No desktop notification when the AI finishes | New chats see the `notify_done` instruction after reconnecting the connector; older chats may not call it. Check `MCP_NOTIFY` is not `0`, restart after changing `.env`, and on Linux install `libnotify` (`notify-send`). On Windows check Focus Assist / Do Not Disturb. |
 | Extension pairing code rejected | Codes are single-use and expire after 10 minutes; create a new one. After 8 wrong codes wait a minute. |
 | Tab cannot be controlled | DevTools is open on that tab, it is a `chrome://`/`edge://` page, or the tab was closed; close DevTools or use an http(s) tab. |
 | Linux screen capture empty | Wayland needs `grim`; X11 needs `scrot` or ImageMagick `import`; JPEG conversion needs ImageMagick or `ffmpeg`. |
@@ -886,6 +930,13 @@ src/
   remote-browser.js        local-only WebSocket bridge, pairing, extension auth
   tools/project.js         handoff board: project_open, project_checkpoint
   tools/grill.js           grill_ask / grill_result + hosted form page
+  tools/notify.js          notify_done tool (delegates to src/notify)
+  notify/format.js         provider/status maps, text sanitizing, Windows/Linux text formatting
+  notify/index.js          notifier service: enable flag, dedupe, rate limits, icon lookup
+  notify/windows.js        Windows toast adapter (PowerShell helper)
+  notify/linux.js          Linux adapter (notify-send -> dunstify -> gdbus) + distro hints
+  notify/run.js            spawn helper with stdin and timeout
+assets/notify/             bundled AI badge icons for notifications (128x128 PNG)
 extension/                 Baton Browser Bridge (MV3: manifest, service worker, popup)
 scripts/
   baton-setup.ps1          guided hands-on setup (prerequisites, .env, npm, PATH, tunnel, try start)
@@ -914,6 +965,7 @@ scripts/
   show-endpoints.ps1       print the connector URLs and current state
   check-cloudflare.ps1     verify DNS, tunnel and edge configuration
   edge-setup.mjs           optional Cloudflare WAF/rate-limit rules
+  notify-windows.ps1       Windows toast helper for notify_done (reads JSON on stdin, ASCII-only)
   pdf-text.ps1             PDF text + scan detection (Windows)
   ocr.ps1                  Windows OCR
   pdf-text.js              PDF text + scan detection (Linux/macOS, also works on Windows)
@@ -924,6 +976,7 @@ scripts/
   smoke-remote-browser.js  pairing, local-only guards and remote_browser_* tests
   smoke-v05.js             modes, handoff board, image result tests
   smoke-lite.js            lite tool surface, dispatcher, CLI bridge, grill, rasah-takon tests
+  smoke-notify.js          notification format, adapters, icons, dedupe/rate-limit tests
   smoke-linux-connect.sh   Linux/macOS `baton connect -Copy` quick tunnel + clipboard checks
   baton-cli.sh             Linux/macOS terminal commands (`baton`, `baton_connect`, ...)
   baton-cli.js             owner-side CLI bridge manager (`baton cli ...`)

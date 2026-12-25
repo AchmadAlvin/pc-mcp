@@ -87,8 +87,15 @@ MODE TOOL RINGKAS (LITE - default)
   browser, file, git, shell, dll.) tetap tersedia sebagai perintah di dalam
   baton({command:"<nama>", args:{...}}); AI memanggil baton({command:"help"}) dulu untuk
   melihat daftar perintah dan skema argumennya. Di mode restricted hanya baton yang tampil.
-  Untuk kembali ke daftar 45 tool lama, set MCP_TOOL_MODE=full di .env lalu jalankan:
+  Untuk kembali ke daftar 46 tool lama, set MCP_TOOL_MODE=full di .env lalu jalankan:
   baton refresh.
+
+NOTIFIKASI DESKTOP (notify_done)
+  Sebelum balasan akhir, AI memanggil notify_done (di mode lite lewat baton) agar muncul
+  notifikasi desktop berisi ikon AI, nama percakapan, status, dan ringkasan kerja.
+  Windows: toast bawaan lewat PowerShell, tanpa pasang apa pun.
+  Linux  : notify-send (libnotify); Arch: sudo pacman -S --needed libnotify.
+  Matikan: MCP_NOTIFY=0 di .env lalu jalankan baton refresh.
 
 GRILL (tanya jawab terstruktur)
   Claude / ChatGPT : memakai pilihan interaktif bawaan mereka

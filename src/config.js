@@ -75,6 +75,7 @@ export const config = {
   allowSecrets: effective.secrets,
   allowOutsideRoot: effective.outside,
   jsonResponse: process.env.MCP_JSON_RESPONSE !== '0',
+  notifyEnabled: flag('MCP_NOTIFY', true),
   publicHost: (process.env.PUBLIC_HOST || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
   grillTtlMs: numberFromEnv('MCP_GRILL_TTL_MS', 24 * 3600_000),
   grillOpenLocal: process.env.MCP_GRILL_OPEN_LOCAL !== '0',

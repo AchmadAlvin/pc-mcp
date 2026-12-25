@@ -44,6 +44,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
         shell: pwsh
 
+      - name: Notification tests
+        run: npm run test:notify
+
       - name: Smoke tests (modes, handoff, images, single token)
         run: npm run test:v05
 
@@ -70,6 +73,9 @@ jobs:
 
       - name: Linux connect -Copy tests
         run: bash scripts/smoke-linux-connect.sh
+
+      - name: Notification tests
+        run: npm run test:notify
 
       - name: Smoke tests (modes, handoff, images, single token)
         run: npm run test:v05
